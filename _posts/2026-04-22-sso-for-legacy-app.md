@@ -52,8 +52,8 @@ This example protects a simple web application, but the pattern works for anythi
 ├── docker-compose.yml
 ├── proxy.conf
 ├── certs/
-│   ├── webapp.company.com.crt
-│   └── webapp.company.com.key
+│   ├── webapp.example.com.crt
+│   └── webapp.example.com.key
 └── secrets/
     ├── cookie_secret
     └── client_secret
@@ -126,13 +126,13 @@ services:
       - OAUTH2_PROXY_HTTP_ADDRESS=http://0.0.0.0:4180
       # Keycloak configuration
       - OAUTH2_PROXY_PROVIDER=keycloak-oidc
-      - OAUTH2_PROXY_OIDC_ISSUER_URL=https://keycloak.company.com/realms/company
-      - OAUTH2_PROXY_REDIRECT_URL=https://webapp.company.com/oauth2/callback
+      - OAUTH2_PROXY_OIDC_ISSUER_URL=https://keycloak.example.com/realms/company
+      - OAUTH2_PROXY_REDIRECT_URL=https://webapp.example.com/oauth2/callback
       - OAUTH2_PROXY_CLIENT_ID=webapp
       - OAUTH2_PROXY_CLIENT_SECRET_FILE=/run/secrets/client_secret
       - OAUTH2_PROXY_COOKIE_SECRET_FILE=/run/secrets/cookie_secret
       # Restrict to company domain
-      - OAUTH2_PROXY_EMAIL_DOMAINS=company.com
+      - OAUTH2_PROXY_EMAIL_DOMAINS=example.com
       # Forward user info to backend
       - OAUTH2_PROXY_SET_XAUTHREQUEST=true
       # Use PKCE for added security
@@ -166,9 +166,9 @@ networks:
 
 secrets:
   cert_file:
-    file: ./certs/webapp.company.com.crt
+    file: ./certs/webapp.example.com.crt
   key_file:
-    file: ./certs/webapp.company.com.key
+    file: ./certs/webapp.example.com.key
   cookie_secret:
     file: ./secrets/cookie_secret
   client_secret:
@@ -182,7 +182,7 @@ Create `proxy.conf`:
 ```nginx
 server {
     listen 443 ssl;
-    server_name webapp.company.com;
+    server_name webapp.example.com;
 
     ssl_certificate /run/secrets/cert_file;
     ssl_certificate_key /run/secrets/key_file;
@@ -244,8 +244,8 @@ In Keycloak, create a new client:
 1. **Client ID**: `webapp`
 2. **Client Protocol**: `openid-connect`
 3. **Access Type**: `confidential`
-4. **Valid Redirect URIs**: `https://webapp.company.com/oauth2/callback`
-5. **Web Origins**: `https://webapp.company.com`
+4. **Valid Redirect URIs**: `https://webapp.example.com/oauth2/callback`
+5. **Web Origins**: `https://webapp.example.com`
 
 Copy the client secret from the Credentials tab.
 
@@ -265,7 +265,7 @@ docker compose logs -f
 
 ## What Happens When a User Visits
 
-1. User navigates to `https://webapp.company.com`
+1. User navigates to `https://webapp.example.com`
 2. Nginx receives the request and calls `/oauth2/auth`
 3. OAuth2 Proxy checks for a valid session cookie—none exists
 4. Nginx gets a 401 and redirects to `/oauth2/sign_in`

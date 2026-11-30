@@ -18,10 +18,9 @@
 # You can create any custom variable you would like, and they will be accessible
 # in the templates via {{ site.myvariable }}.
 
-title: Jtrack's blog
+title: "alphajerboa — Infrastructure & Security notes"
 author:
   name: "alphajerboa"
-  email: "blog@jtrack.fr"
 
 avatar: "/assets/avatar.jpeg"
 logo: "/assets/logo.png"

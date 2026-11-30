@@ -78,7 +78,7 @@ Create `bao-password.sh` with the following content:
 set -o pipefail
 
 bao() {
-  VAULT_ADDR="https://vault.company.com" /usr/bin/bao $*
+  VAULT_ADDR="https://vault.example.com" /usr/bin/bao $*
 }
 
 ! bao token lookup >/dev/null 2>&1 && echo "No token to reach vault, login to your openbao instance before running this script" && exit 1
