@@ -1,0 +1,47 @@
+// Custom styles on top of minima (dark skin). Kept small on purpose.
+$accent: #4ea1ff;
+
+.site-title-text { font-weight: 600; letter-spacing: .02em; }
+
+.hero {
+  margin: 0 0 2rem;
+  padding: 1.25rem 1.5rem;
+  border-left: 4px solid $accent;
+  background: rgba(78, 161, 255, .07);
+  border-radius: 4px;
+}
+.hero-lead { font-size: 1.2rem; line-height: 1.5; margin-bottom: .5rem; }
+.hero-links { margin: 0; font-weight: 600; }
+
+.project {
+  margin: 0 0 1.75rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 6px;
+  h2 { margin-top: 0; font-size: 1.35rem; }
+  ul { margin-bottom: 0; }
+}
+.stack {
+  font-family: monospace;
+  font-size: .9rem;
+  color: $accent;
+}
+
+.topic-title { margin-top: 1.75rem; font-size: 1.3rem; }
+.topic-list .post-meta { font-size: .85rem; }
+
+.about-avatar {
+  float: right;
+  width: 120px;
+  height: 120px;
+  margin: 0 0 1rem 1.5rem;
+  border-radius: 50%;
+}
+
+.post-content table { display: block; overflow-x: auto; }
+.post-content pre, .post-content code { font-size: .88rem; }
+
+@media screen and (max-width: 600px) {
+  .about-avatar { float: none; display: block; margin: 0 auto 1rem; }
+  .hero-lead { font-size: 1.05rem; }
+}

@@ -1,0 +1,15 @@
+# Topics page: a post is listed under a topic if it has at least one of these tags.
+- name: Secrets, PKI & certificates
+  tags: [openbao, vault, letsencrypt, acme, tsig]
+- name: Hardening & compliance
+  tags: [hardening, compliance, crowdstrike, sca, sbom]
+- name: Identity & SSO
+  tags: [keycloak, sso, oidc, iam]
+- name: Networking & DNS
+  tags: [headscale, tailscale, dns, knot]
+- name: Automation & Infrastructure as Code
+  tags: [ansible, packer, opentofu, semaphore, git]
+- name: Observability & detection
+  tags: [prometheus, grafana, wazuh]
+- name: Containers & Kubernetes
+  tags: [docker, kubernetes, k3s]

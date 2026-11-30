@@ -10,9 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "How to add SSO to a Legacy App Without Touching Its Code"
 ---
 
-# How to add SSO to a Legacy App Without Touching Its Code
-
-
 Last month, management decided that all internal applications need to authenticate against our corporate Keycloak instance. No exceptions. The problem? Half of our internal tools are legacy apps, vendor appliances, or custom scripts with basic HTTP interfaces—none of them speak OAuth.
 
 Modifying these applications wasn't an option. Some have no source code. Others are maintained by vendors who charge five figures for "custom integrations." And rewriting that 15-year-old PHP inventory system? Not happening.

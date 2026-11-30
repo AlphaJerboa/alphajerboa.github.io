@@ -10,8 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "Let every host renew its own certificates through DNS-01, without giving it the keys to the whole zone."
 ---
 
-# ACME DNS-01 with Knot DNS: one TSIG key per host
-
 ## The problem
 
 The DNS-01 challenge is the most flexible way to obtain certificates with ACME: it works for hosts that are not reachable from the Internet, for wildcard certificates, and it does not need port 80 to be open. The ACME client proves it controls a name by publishing a TXT record at `_acme-challenge.<name>`.

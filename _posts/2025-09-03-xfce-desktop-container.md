@@ -9,7 +9,6 @@ license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "Desktop in docker container"
 ---
-# Extracting XFCE Desktop Environment from ByteBot
 
 ## ByteBot Overview
 

@@ -10,8 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "How to store Ansible vault password in OpenBAo"
 ---
 
-# Integrating Ansible Vault with OpenBao
-
 ## Overview
 
 This guide demonstrates how to store Ansible Vault password in OpenBao and retrieve them dynamically during playbook execution, eliminating the need to store sensitive vault passwords in plaintext files.

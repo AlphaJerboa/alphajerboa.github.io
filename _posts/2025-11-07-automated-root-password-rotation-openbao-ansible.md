@@ -10,9 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "Password management with Openbao and Ansible"
 ---
 
-
-# Automated Root Password Rotation with OpenBao and Ansible
-
 ## Overview
 
 This workflow automates root password rotation across server fleets using OpenBao for secrets management and Ansible for deployment. The system generates cryptographically secure passwords, stores both plaintext and hashed versions in OpenBao, then deploys OS-appropriate hashes via Ansible.

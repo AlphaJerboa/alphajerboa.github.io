@@ -18,14 +18,15 @@
 # You can create any custom variable you would like, and they will be accessible
 # in the templates via {{ site.myvariable }}.
 
-title: "alphajerboa — Infrastructure & Security notes"
+title: "alphajerboa"
 author:
   name: "alphajerboa"
 
 avatar: "/assets/avatar.jpeg"
 logo: "/assets/logo.png"
 description: >- # this means to ignore newlines until "baseurl:"
-  System, network, security articles...
+  Field notes on secure-by-design infrastructure: automation, secrets & PKI,
+  hardening, networking and defensive security.
 baseurl: "" # the subpath of your site, e.g. /blog
 url: "" # the base hostname & protocol for your site, e.g. http://example.com
 github_username:  alphajerboa
@@ -40,14 +41,21 @@ plugins:
   - jekyll-remote-theme
 minima:
   skin: dark
-  hide_site_feed_link: true 
+  hide_site_feed_link: true
   show_excerpts: true
+  nav_pages:
+    - projects.md
+    - topics.md
+    - about.md
+  social_links:
+    - { platform: github, user_url: "https://github.com/AlphaJerboa" }
+    - { platform: rss, user_url: "/feed.xml" }
 
 license:
   name: "CC BY 4.0"
   url: "https://creativecommons.org/licenses/by/4.0/"
   
-copyright: "© 2025 alphajerboa"
+copyright: "© 2024–2026 alphajerboa"
 # Exclude from processing.
 # The following items will not be processed, by default.
 # Any item listed under the `exclude:` key here will be automatically added to

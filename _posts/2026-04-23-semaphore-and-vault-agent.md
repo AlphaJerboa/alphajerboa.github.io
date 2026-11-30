@@ -10,9 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "Combine semaphore UI pro with Hashicorp Vault instance as sidecar container to level-up your security"
 ---
 
-
-# Securing Semaphore UI with HashiCorp Vault Agent
-
 > **TL;DR** — Semaphore Pro lets you offload secret storage from its internal database to an external HashiCorp Vault instance. Combine this with Vault Agent running as a sidecar and you get short-lived, automatically-renewed tokens, full audit trails, and zero static credentials in your container environment.
 
 ---

@@ -10,8 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 description: "Retour d'expérience sur headscale/tailscale en production : architecture, IaC, et pièges CGNAT/DNS/dual-NIC rencontrés après plusieurs mois d'exploitation."
 ---
 
-# Headscale/Tailscale en production : retour d'expérience
-
 > **TL;DR** — Nous exploitons headscale comme control-plane auto-hébergé pour un mesh tailscale couvrant l'intégralité du parc : tous les serveurs cloud et tous les employés (pas de locaux physiques ni de site à raccorder), plus le réseau classique type vrack/VPC relié via un subnet router. Le tout est provisionné en IaC (cloud-init + terraform/ansible). Après plusieurs mois en production, le bilan est très positif : stabilité, ACL simples à maintenir, coût de possession faible. Quatre points d'attention opérationnels (CGNAT, versions client/serveur, DNS interne, interfaces dual-NIC) méritent d'être anticipés avant de généraliser.
 
 ---

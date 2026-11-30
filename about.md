@@ -4,13 +4,29 @@ title: About
 permalink: /about/
 ---
 
-As a self-taught technology enthusiast, my journey into computing began during my teenage years with an Amstrad PC-1512, where I discovered my passion for computing science through hands-on exploration and independent learning.
+<img class="about-avatar" src="{{ '/assets/avatar.jpeg' | relative_url }}" alt="alphajerboa avatar">
 
-My career started in software development before naturally progressing to system administration, where I developed a strong affinity for Unix and Linux environments. After a decade specializing in systems administration, I expanded my expertise into network administration within the Cisco ecosystem, followed by an intensive focus on penetration testing and cybersecurity.
-Today, I design and manage IT infrastructures while addressing the critical challenges of modern IT environments. My current focus areas include:
+I am an infrastructure and security engineer with more than twenty years of hands-on experience, from large-scale Linux operations to the design of secure, automated infrastructure.
 
-* Automation and infrastructure as code
-* Security architecture and implementation
-* Continuous deployment and DevSecOps practices
-* Network modernization and optimization
+## What I do
 
+- **Secure-by-design infrastructure** — network segmentation and filtering, bastions, mesh networking, high availability.
+- **Identity and secrets** — SSO (Keycloak, OIDC), PKI and secrets management (OpenBao, HSM, sops/age).
+- **Hardening and detection** — CIS-aligned baselines, hardened images, host-based detection (Wazuh), compliance monitoring.
+- **Everything as code** — Ansible, OpenTofu, Packer, CI pipelines, and documentation as code (AsciiDoc).
+
+## How I work
+
+- **Least privilege by default**: every credential should be able to do one thing only.
+- **Automate, test, document**: if it is not in Git, it does not exist; if it is not tested, it does not work.
+- **Pragmatic**: from architecture choices in small and mid-sized organisations down to the last configuration line.
+
+## Background
+
+I started in software development, spent a decade operating large Linux/Unix fleets, then moved to enterprise networking (routing, load balancers, firewalls, SD-WAN) and security. Today I combine the three: designing and building infrastructure where security is part of the architecture, not an afterthought. Offensive security training taught me to look at my own designs the way an attacker would.
+
+## About this blog
+
+Field notes from real deployments, written to be reusable. Examples use documentation domains and addresses (`example.com`, `192.0.2.0/24`); they never describe a specific organisation. Opinions are my own.
+
+Content is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Code and articles: [github.com/AlphaJerboa](https://github.com/AlphaJerboa).

@@ -10,8 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "GitOps-style workstation management with a single command!"
 ---
 
-## Reverse Ansible: When the Target Pulls Its Own Configuration
-
 Most Ansible setups follow the traditional push model - a control node connects to target servers and applies configurations. But what if we flip this around?
 
 Here's an interesting pattern where the target server pulls and applies its own Ansible playbook from a remote Git repository:

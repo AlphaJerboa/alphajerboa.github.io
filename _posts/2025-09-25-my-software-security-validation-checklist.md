@@ -10,8 +10,6 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "How to evaluate software trustworthiness and security"
 ---
 
-## My Security Software Validation Checklist
-
 My go-to checklist for security evaluations when a colleague requests installing some new software in the enterprise
 
 ### Product Quality Evaluation
