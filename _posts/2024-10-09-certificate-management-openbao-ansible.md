@@ -64,7 +64,7 @@ The base64 encoding ensures the certificate data is safely stored as text in Ope
 
 ## Renewing certificates stored in Openbao
 
-Use a script to check existing certificate and renew them if needed. [Here](https://github.com/AlphaJerboa/sysadmin_scripts/blob/main/renew-letsencrypt-certificate-dns-challenge.sh) is an example to adapt (Use GANDI DNS challenge with the [lego](https://github.com/go-acme/lego) tool)
+Use a script to check existing certificate and renew them if needed. [Here](https://github.com/AlphaJerboa/secure-infra-toolkit/blob/main/scripts/lego-certificates-to-openbao.sh) is a complete example: it uses the [lego](https://github.com/go-acme/lego) ACME client with any of its DNS providers, and keeps the ACME account, the DNS provider credentials and the certificates in OpenBao
 
 ## Configuring Ansible for Certificate Deployment
 

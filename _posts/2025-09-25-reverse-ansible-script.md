@@ -17,81 +17,62 @@ Here's an interesting pattern where the target server pulls and applies its own 
 ```bash
 {%raw%}
 #!/usr/bin/env bash
-# Author: alphajerboa
-cat << EOF
-Welcome to your workstation setup program
-This script will install all usual tools on your workstation
-This script requires root priviligies (sudo), so please enter your user password when prompted (sudo, become)
-EOF
+#
+# Bootstrap a workstation: install Ansible, fetch a (private) playbook repository
+# and run it against the local machine ("reverse Ansible": the target pulls its
+# own configuration).
+#
+# The access token is never written to disk, to the script or to the git remote:
+# it comes from GIT_TOKEN or is prompted, and is passed to git as an HTTP header
+# through environment variables (not visible in the process list).
+#
+# Environment:
+#   REPO_URL     repository, without scheme (required), e.g. github.com/you/workstation-ansible.git
+#   REPO_BRANCH  branch to use               (default: main)
+#   PLAYBOOK     playbook to run             (default: main.yml)
+#   GIT_TOKEN    token for a private repository (prompted if unset; empty = public repository)
+#
+# Usage:
+#   REPO_URL=github.com/you/workstation-ansible.git ./ansible-local-bootstrap.sh [tag]
+#   curl -fsSL https://raw.githubusercontent.com/AlphaJerboa/secure-infra-toolkit/main/scripts/ansible-local-bootstrap.sh \
+#     | REPO_URL=github.com/you/workstation-ansible.git bash -s -- development
 
-clean_exit(){
-    # Remove temporary folder if needed
-    [[ "$GIT_REPO_PATH" =~ ^/tmp/tmp* ]] && rm -Rf $GIT_REPO_PATH
-    exit ${1:-0}
-}
+set -euo pipefail
 
-# Variables definition
-GIT_REPO_NAME="workstation_setup"
-GIT_REPO_BRANCH="main"
-GIT_REPO_CREDS="<my_cred>"
-GIT_REPO_URL="<my_repo_url"
-TAGS=${1}
+: "${REPO_URL:?REPO_URL must be set, e.g. github.com/you/workstation-ansible.git}"
+REPO_BRANCH="${REPO_BRANCH:-main}"
+PLAYBOOK="${PLAYBOOK:-main.yml}"
+TAGS="common,${1:-setup}"
 
-# Folder check/creation to store local copy of the git repository
-GIT_REPO_PATH=$(mktemp -d)  # Using a temporary folder (deleted at the end of the script)
-trap clean_exit SIGINT SIGKILL SIGTERM
+die() { echo "[ERROR] $*" >&2; exit 1; }
 
-# Check network connectivity
-! nc -w1 -z 1.1.1.1 53 &>/dev/null && echo "No internet connectivity, please check your network configuration (IP+DNS)" && clean_exit 1
+WORK_DIR=$(mktemp -d)
+trap 'rm -rf "$WORK_DIR"' EXIT
 
-# List of packages to install
-APT_PACKAGES="ca-certificates \
-curl \
-software-properties-common \
-git"
+echo "Installing git and Ansible (sudo password may be requested)..."
+sudo apt-get update -qq
+sudo apt-get install -y -qq git ansible-core
 
-# Install basic package
-sudo apt update && \
-sudo apt install -y $APT_PACKAGES
-
-# Install ansible
-sudo add-apt-repository --yes --update ppa:ansible/ansible && \
-sudo apt install -y ansible
-
-# Check tools installation
-for TOOL in git ansible-playbook
-do
-    ! command -v $TOOL &> /dev/null && echo "$TOOL is missing" && clean_exit 1
-done
-
-# Get ansible repository
-if [[ -d $GIT_REPO_PATH/$GIT_REPO_NAME ]];
-then
-    # Folder already exist, check if it is a git repo and if it is the good repo
-    cd $GIT_REPO_PATH/$GIT_REPO_NAME
-    [[ ! -d .git ]] && echo "The current working directory isn't a git repository" && clean_exit 1
-    ! git config -l | grep -q "^remote.origin.url=.*@${GIT_REPO_URL}$" && echo "The current working directory is not a copy of the github repository $GIT_REPO_NAME" && clean_exit 1
-    # Reset local copy of the repository
-    git fetch origin
-    git checkout $GIT_REPO_BRANCH
-    git reset --hard origin/$GIT_REPO_BRANCH
-else
-    # Not local copy of the git repository yet
-    mkdir -p $GIT_REPO_PATH
-    cd $GIT_REPO_PATH
-    git clone --depth=1 --branch=$GIT_REPO_BRANCH https://${GIT_REPO_CREDS}@${GIT_REPO_URL} $GIT_REPO_NAME
-    cd $GIT_REPO_NAME
+if [[ -z "${GIT_TOKEN+set}" && -r /dev/tty ]]; then
+  # stdin may be the script itself (curl | bash): read from the terminal.
+  read -rsp "Git token (leave empty for a public repository): " GIT_TOKEN < /dev/tty
+  echo
 fi
 
-# Run ansible playbook on local host
-ansible-playbook \
---connection=local \
---limit 127.0.0.1 \
---tags $TAGS \
---ask-become-pass \
-main.yml
+clone_args=(clone --quiet --depth=1 --branch "$REPO_BRANCH" "https://$REPO_URL" "$WORK_DIR/repo")
+if [[ -n "${GIT_TOKEN:-}" ]]; then
+  auth=$(printf 'x-access-token:%s' "$GIT_TOKEN" | base64 -w0)
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+  GIT_CONFIG_VALUE_0="Authorization: Basic $auth" \
+    git "${clone_args[@]}" || die "unable to clone $REPO_URL"
+  unset auth GIT_TOKEN
+else
+  git "${clone_args[@]}" || die "unable to clone $REPO_URL"
+fi
 
-clean_exit 0
+cd "$WORK_DIR/repo"
+ansible-playbook --connection=local --inventory localhost, \
+  --tags "$TAGS" --ask-become-pass "$PLAYBOOK"
 {%endraw%}
 ```
 
@@ -136,41 +117,34 @@ my-workstation-ansible/
     └── all.yml
 ```
 
-### 2. Fork and Customize the Script
+### 2. Get the Bootstrap Script
 
-Clone the original script:
-```bash
-wget https://raw.githubusercontent.com/AlphaJerboa/sysadmin_scripts/refs/heads/main/run_ansible_playbook_locally.sh
-```
+The script is generic: it is configured through environment variables, and the access token of your private repository is **never stored** — neither in the script, nor in the git remote, nor on disk. It is read from `GIT_TOKEN` or prompted at runtime, then passed to git as an HTTP header.
 
-Update the variables for your setup:
-```bash
-# Variables definition
-GIT_REPO_NAME="my-workstation-ansible"
-GIT_REPO_BRANCH="main"
-GIT_REPO_CREDS="your_github_token"
-GIT_REPO_URL="github.com/yourusername/my-workstation-ansible.git"
-TAGS=${1}
-```
+Source: [ansible-local-bootstrap.sh](https://github.com/AlphaJerboa/secure-infra-toolkit/blob/main/scripts/ansible-local-bootstrap.sh)
 
-Then push your customized script to a public repository (e.g., `my-workstation-bootstrap`).
+Use a fine-grained token, read-only, limited to the playbook repository, with an expiration date.
 
 ### 3. One-Line Workstation Setup
 
-On any fresh Linux workstation, run:
+On any fresh Debian/Ubuntu workstation, run:
 ```bash
-wget -qO- https://raw.githubusercontent.com/yourusername/my-workstation-bootstrap/refs/heads/main/run_ansible_playbook_locally.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AlphaJerboa/secure-infra-toolkit/main/scripts/ansible-local-bootstrap.sh \
+  | REPO_URL=github.com/yourusername/my-workstation-ansible.git bash
 ```
 
-Or with specific tags:
+Or with a specific tag:
 ```bash
-wget -qO- https://raw.githubusercontent.com/yourusername/my-workstation-bootstrap/refs/heads/main/run_ansible_playbook_locally.sh | bash -s development
+curl -fsSL https://raw.githubusercontent.com/AlphaJerboa/secure-infra-toolkit/main/scripts/ansible-local-bootstrap.sh \
+  | REPO_URL=github.com/yourusername/my-workstation-ansible.git bash -s -- development
 ```
+
+As with any `curl | bash`, read the script first, or pin it to a specific commit instead of `main`.
 
 ### 4. What Happens
 
 1. Script downloads and installs git + ansible
-2. Clones your private Ansible repository using credentials
+2. Clones your private Ansible repository with a token that is never stored
 3. Runs `ansible-playbook --connection=local` against localhost
 4. Cleans up temporary files
 

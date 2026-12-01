@@ -375,4 +375,4 @@ The same approach works for:
 
 One proxy configuration, and suddenly that ancient application is part of your modern SSO infrastructure.
 
-The code is available on <https://github.com/AlphaJerboa/mydockers/tree/main/webserver_sso>
+The code is available on <https://github.com/AlphaJerboa/secure-infra-toolkit/tree/main/stacks/oauth2-proxy-keycloak>

@@ -185,7 +185,7 @@ Place `<ROLE_ID>` in `/etc/vault-agent/role-id` and `<SECRET_ID>` in `/etc/vault
 
 ### 6. Docker Compose integration
 
-Below is the relevant section of a `docker-compose.yml` that wires Vault Agent and Semaphore Pro together. The source repository at `https://github.com/AlphaJerboa/mydockers/tree/main/semaphore` provides the full compose file and supporting configuration.
+Below is the relevant section of a `docker-compose.yml` that wires Vault Agent and Semaphore Pro together. The source repository at `https://github.com/AlphaJerboa/secure-infra-toolkit/tree/main/stacks/semaphore-vault-agent` provides the full compose file and supporting configuration.
 
 ```yaml
 services:
@@ -296,4 +296,4 @@ vault audit enable file file_path=/var/log/vault/audit.log
 - [Semaphore v2.16 Release Notes](https://semaphoreui.com/releases/semaphore-v2_16)
 - [HashiCorp Vault Agent documentation](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent)
 - [Vault AppRole Auth Method](https://developer.hashicorp.com/vault/docs/auth/approle)
-- [Source deployment files](https://github.com/AlphaJerboa/mydockers/tree/main/semaphore)
+- [Source deployment files](https://github.com/AlphaJerboa/secure-infra-toolkit/tree/main/stacks/semaphore-vault-agent)

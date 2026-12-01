@@ -18,10 +18,10 @@ This workflow automates root password rotation across server fleets using OpenBa
 
 ### Password Generation and Storage
 
-The bash script <https://github.com/AlphaJerboa/sysadmin_scripts/blob/main/openbao_root_password_rotation.sh> performs three key operations:
+The bash script <https://github.com/AlphaJerboa/secure-infra-toolkit/blob/main/scripts/openbao-root-password-rotation.sh> performs three key operations:
 
-1. **Password Generation**: Creates 20-character passwords from alphanumeric and special characters (`?`,`#`,$`,`-`,`_`) using `/dev/urandom`
-2. **Hash Generation**: Produces both SHA-512 and yescrypt hashes using Python's `crypt` module with 16-character random salts
+1. **Password Generation**: Creates 24-character passwords from alphanumeric and a few shell-safe special characters using `/dev/urandom`
+2. **Hash Generation**: Produces both SHA-512 (`openssl passwd -6`) and yescrypt (`mkpasswd -m yescrypt`) hashes with random salts (Python's `crypt` module, used in a first version, was removed in Python 3.13)
 3. **OpenBao Storage**: Stores secrets in a hierarchical structure:
    - `servers/<hostname>/passwords`: Current and previous plaintext passwords
    - `servers/<hostname>/hashes`: SHA-512 and yescrypt hashes
