@@ -7,12 +7,12 @@ tags: [ansible, openbao]
 author: alphajerboa
 license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
-excerpt: "How to store Ansible vault password in OpenBAo"
+excerpt: "How to store the Ansible Vault password in OpenBao"
 ---
 
 ## Overview
 
-This guide demonstrates how to store Ansible Vault password in OpenBao and retrieve them dynamically during playbook execution, eliminating the need to store sensitive vault passwords in plaintext files.
+This guide demonstrates how to store the Ansible Vault password in OpenBao and retrieve it dynamically during playbook execution, eliminating the need to store sensitive vault passwords in plaintext files.
 
 ## Prerequisites
 
@@ -29,7 +29,7 @@ The solution uses a shell script as a vault password file that queries OpenBao a
 - Centralized secret management
 - Audit logging through OpenBao
 - Token-based authentication
-- No plaintext passwords on disk
+- No plaintext passwords on disk (the short-lived OpenBao token is the only credential on disk; keep its TTL short)
 
 ## Implementation
 
@@ -53,7 +53,7 @@ Attach this policy to your user or token:
 
 ```bash
 # For userpass authentication
-bao write auth/userpass/users/your-username policies="ansible-vault-reader"
+bao write auth/userpass/users/your-username/policies token_policies="ansible-vault-reader"
 
 # Or create a token with this policy
 bao token create -policy="ansible-vault-reader"
@@ -61,11 +61,13 @@ bao token create -policy="ansible-vault-reader"
 
 ### 2. Store the Vault Password in OpenBao
 
-First, store your Ansible Vault password in OpenBao's KV secrets engine:
+First, store your Ansible Vault password in OpenBao's KV secrets engine. Avoid putting the secret on the command line (it would end up in your shell history and in the process list); with `-` the value is read from stdin:
 
 ```bash
-bao kv put -mount=kv iac/ansible vault_passphrase="your-secure-vault-password"
+bao kv put -mount=kv iac/ansible vault_passphrase=-
 ```
+
+Type the passphrase, then press `Ctrl+D`. Alternatively, `vault_passphrase=@file` reads the value from a file.
 
 ### 3. Create the Password Retrieval Script
 
@@ -73,15 +75,16 @@ Create `bao-password.sh` with the following content:
 
 ```bash
 #!/usr/bin/env bash
-set -o pipefail
+set -euo pipefail
 
-bao() {
-  VAULT_ADDR="https://vault.example.com" /usr/bin/bao $*
-}
+export BAO_ADDR="${BAO_ADDR:-https://vault.example.com}"
 
-! bao token lookup >/dev/null 2>&1 && echo "No token to reach vault, login to your openbao instance before running this script" && exit 1
+if ! bao token lookup >/dev/null 2>&1; then
+  echo "No token to reach OpenBao, log in to your OpenBao instance before running this script" >&2
+  exit 1
+fi
 
-bao kv get --format=json -mount=kv iac/ansible | jq -r '.data.data.vault_passphrase'
+exec bao kv get -mount=kv -field=vault_passphrase iac/ansible
 ```
 
 Make the script executable:
@@ -92,10 +95,10 @@ chmod +x bao-password.sh
 
 ### 4. Script Breakdown
 
-- **`set -o pipefail`**: Ensures the script fails if any command in a pipeline fails
-- **`bao()` function**: Wraps the OpenBao CLI with the correct VAULT_ADDR
-- **Token validation**: Checks if a valid OpenBao token exists before proceeding
-- **Secret retrieval**: Fetches the secret in JSON format and extracts the vault_passphrase field using `jq`
+- **`set -euo pipefail`**: Ensures the script fails on errors, unset variables, and failures inside pipelines
+- **`BAO_ADDR`**: Points the OpenBao CLI to your server, keeping any value already set in the environment
+- **Token validation**: Checks if a valid OpenBao token exists before proceeding, and prints errors to stderr so they never get mistaken for the passphrase
+- **Secret retrieval**: Fetches only the `vault_passphrase` field with `-field`, no `jq` needed
 
 ### 5. Run Ansible Playbooks
 
@@ -111,15 +114,15 @@ Before running playbooks, ensure you're authenticated to OpenBao:
 
 ```bash
 bao login -method=userpass username=your-username
-# or
-bao login -method=token token=your-token
+# or, for a token (prompted interactively, so it stays out of your shell history)
+bao login
 ```
 
 The script validates the token before attempting to retrieve secrets, providing clear error messages if authentication is missing.
 
 ## Security Considerations
 
-- **Token Storage**: OpenBao tokens are typically stored in `~/.bao-token` with restricted permissions
+- **Token Storage**: After `bao login`, the token is stored by the token helper in a file in your home directory (`~/.vault-token` by default for Vault-compatible clients; check the documentation for your version). It is the only credential on disk, so keep its TTL short
 - **Script Permissions**: Ensure the password script has appropriate file permissions (700 or 750)
 - **Token Lifecycle**: Use token renewal mechanisms for long-running automation
 - **Audit Logging**: All secret access is logged by OpenBao for compliance and security audits
@@ -127,10 +130,10 @@ The script validates the token before attempting to retrieve secrets, providing 
 
 ## Advantages
 
-1. **No Plaintext Passwords**: Vault passwords never stored on disk in plaintext
+1. **No Plaintext Passwords**: Vault passwords never stored on disk in plaintext (the short-lived token is the only credential on disk; keep its TTL short)
 2. **Centralized Management**: Single source of truth for vault passwords
 3. **Access Control**: Leverage OpenBao's RBAC for fine-grained permissions
-4. **Rotation**: Easy password rotation without updating multiple files
+4. **Rotation**: Update the passphrase in one place after rekeying with `ansible-vault rekey`
 5. **Audit Trail**: Complete audit log of when vault passwords were accessed
 
 ## Troubleshooting
@@ -144,7 +147,7 @@ The script validates the token before attempting to retrieve secrets, providing 
 - Check OpenBao policies assigned to your token
 
 **Error: Connection refused**
-- Verify VAULT_ADDR is correct
+- Verify `BAO_ADDR` is correct
 - Ensure network connectivity to OpenBao server
 - Check firewall rules
 

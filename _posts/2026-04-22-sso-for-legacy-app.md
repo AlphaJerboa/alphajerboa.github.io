@@ -1,26 +1,26 @@
 ---
 layout: post
-title: "SSO for legacy app"
+title: "Adding SSO to Legacy Apps Without Touching Their Code"
 date: 2026-04-22 07:15:00 +0000
 categories: [security]
 tags: [nginx,keycloak,iam,sso,oauth2,oidc]
 author: alphajerboa
 license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
-excerpt: "How to add SSO to a Legacy App Without Touching Its Code"
+excerpt: "How to add SSO to legacy apps with OAuth2 Proxy and Keycloak, without touching their code"
 ---
 
-Last month, management decided that all internal applications need to authenticate against our corporate Keycloak instance. No exceptions. The problem? Half of our internal tools are legacy apps, vendor appliances, or custom scripts with basic HTTP interfaces—none of them speak OAuth.
+A common requirement: every internal application must authenticate against a central IdP such as Keycloak, but many are legacy apps or vendor appliances that don't speak OIDC. Some are custom scripts with a basic HTTP interface; none of them know anything about OAuth.
 
-Modifying these applications wasn't an option. Some have no source code. Others are maintained by vendors who charge five figures for "custom integrations." And rewriting that 15-year-old PHP inventory system? Not happening.
+Modifying these applications is often not an option. Some have no source code available. Others are vendor products where "custom integrations" are expensive or simply not offered. And rewriting an old internal tool just to add a login flow rarely makes the priority list.
 
 Here's how you can solve it using OAuth2 Proxy as an authenticating reverse proxy.
 
 ## The Situation
 
-You have several internal applications that needed protection:
+You have several internal applications that need protection:
 
-- A Flask-based reporting tool built by a developer who left years ago
+- An internal reporting tool that nobody maintains anymore
 - A vendor monitoring dashboard with only basic auth
 - Various internal tools that assume "if you're on the network, you're authorized"
 
@@ -48,6 +48,7 @@ This example protects a simple web application, but the pattern works for anythi
 /opt/webapp-auth/
 ├── docker-compose.yml
 ├── proxy.conf
+├── generate-cookie-secret.sh
 ├── certs/
 │   ├── webapp.example.com.crt
 │   └── webapp.example.com.key
@@ -58,25 +59,33 @@ This example protects a simple web application, but the pattern works for anythi
 
 ### 1. Generate Secrets
 
-First, create the secrets directory and generate the cookie encryption key:
+First, create the secrets directory and generate the cookie encryption key with the `generate-cookie-secret.sh` script from the repository:
 
 ```bash
 mkdir -p /opt/webapp-auth/secrets
 chmod 700 /opt/webapp-auth/secrets
+cd /opt/webapp-auth
 
-# Cookie secret for session encryption
-openssl rand -base64 32 > /opt/webapp-auth/secrets/cookie_secret
-chmod 600 /opt/webapp-auth/secrets/cookie_secret
+# Cookie secret for session encryption: 32 random bytes, URL-safe base64, mode 600
+./generate-cookie-secret.sh
 ```
 
-Get the client secret from Keycloak (Clients → your-client → Credentials) and store it:
+The script boils down to this one-liner, if you prefer to run it by hand:
 
 ```bash
-echo "your-client-secret-from-keycloak" > /opt/webapp-auth/secrets/client_secret
-chmod 600 /opt/webapp-auth/secrets/client_secret
+(umask 077 && head -c 32 /dev/urandom | base64 | tr -d '\n' | tr '+/' '-_' > secrets/cookie_secret)
+```
+
+Get the client secret from Keycloak (Clients → your-client → Credentials) and store it. Reading it from the prompt keeps it out of your shell history:
+
+```bash
+# Paste the secret when prompted (input is not echoed)
+(umask 077; read -rs CS && printf '%s' "$CS" > secrets/client_secret)
 ```
 
 ### 2. Docker Compose Configuration
+
+This is a simplified excerpt; the full configuration (resource limits, healthchecks for every service, a sample Flask backend) is in the repository linked at the end.
 
 ```yaml
 services:
@@ -95,8 +104,9 @@ services:
       - cert_file
       - key_file
     networks:
-      - frontend
-      - backend
+      - proxy-webapp  # reaches the application
+      - proxies       # reaches OAuth2 Proxy
+      - public        # receives client traffic
     # Security hardening
     read_only: true
     security_opt:
@@ -114,8 +124,8 @@ services:
     container_name: oauth2-proxy
     restart: unless-stopped
     networks:
-      - frontend
-      - backend
+      - proxies  # reachable by nginx
+      - public   # outbound access to Keycloak
     secrets:
       - cookie_secret
       - client_secret
@@ -123,9 +133,9 @@ services:
       - OAUTH2_PROXY_HTTP_ADDRESS=http://0.0.0.0:4180
       # Keycloak configuration
       - OAUTH2_PROXY_PROVIDER=keycloak-oidc
-      - OAUTH2_PROXY_OIDC_ISSUER_URL=https://keycloak.example.com/realms/company
+      - OAUTH2_PROXY_OIDC_ISSUER_URL=https://keycloak.example.com/realms/company-private
       - OAUTH2_PROXY_REDIRECT_URL=https://webapp.example.com/oauth2/callback
-      - OAUTH2_PROXY_CLIENT_ID=webapp
+      - OAUTH2_PROXY_CLIENT_ID=webapp_app
       - OAUTH2_PROXY_CLIENT_SECRET_FILE=/run/secrets/client_secret
       - OAUTH2_PROXY_COOKIE_SECRET_FILE=/run/secrets/cookie_secret
       # Restrict to company domain
@@ -134,6 +144,8 @@ services:
       - OAUTH2_PROXY_SET_XAUTHREQUEST=true
       # Use PKCE for added security
       - OAUTH2_PROXY_CODE_CHALLENGE_METHOD=S256
+      # false (default): show an OAuth2 Proxy sign-in page first; true: go straight to Keycloak
+      - OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=false
     healthcheck:
       test: ["CMD", "wget", "-q", "-T", "5", "--spider", "http://localhost:4180/ping"]
       interval: 30s
@@ -151,15 +163,18 @@ services:
     container_name: webapp
     restart: unless-stopped
     networks:
-      - backend  # Not on frontend network - only accessible via proxy
+      - proxy-webapp  # Only nginx shares this network
     # No ports exposed - only reachable through nginx
 
 networks:
-  frontend:
+  proxy-webapp:
     driver: bridge
-  backend:
+    internal: true  # nginx <-> application, no external access
+  proxies:
     driver: bridge
-    internal: true  # No internet access, no direct external access
+    internal: true  # nginx <-> OAuth2 Proxy, no external access
+  public:
+    driver: bridge
 
 secrets:
   cert_file:
@@ -172,9 +187,15 @@ secrets:
     file: ./secrets/client_secret
 ```
 
+The image versions are the ones used in the repository at the time of writing; pin them to the current releases when you deploy.
+
+About `cap_drop: ALL` on nginx: if nginx fails to start with `setgid`/`setuid` errors (its master process switches to the `nginx` user for workers), add `SETUID`, `SETGID` and `CHOWN` to `cap_add`, or switch to the `nginxinc/nginx-unprivileged` image.
+
+You may also want `OAUTH2_PROXY_REVERSE_PROXY=true`, which tells OAuth2 Proxy it sits behind a reverse proxy and should honor the `X-Forwarded-*` headers set by nginx.
+
 ### 3. Nginx Configuration
 
-Create `proxy.conf`:
+Create `proxy.conf`. Again, this is a simplified excerpt: the repository version adds an HTTP→HTTPS redirect server on port 80 (publish `80:80` in the compose file if you want it reachable), HSTS and other security headers, and per-IP rate limiting.
 
 ```nginx
 server {
@@ -192,6 +213,7 @@ server {
         proxy_pass http://oauth2-proxy:4180;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Auth-Request-Redirect $request_uri;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
@@ -201,6 +223,7 @@ server {
         proxy_pass http://oauth2-proxy:4180;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Uri $request_uri;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
     }
@@ -236,13 +259,15 @@ server {
 
 ### 4. Keycloak Client Configuration
 
-In Keycloak, create a new client:
+In the Keycloak admin console (v19 and later), create a new client in the `company-private` realm:
 
-1. **Client ID**: `webapp`
-2. **Client Protocol**: `openid-connect`
-3. **Access Type**: `confidential`
-4. **Valid Redirect URIs**: `https://webapp.example.com/oauth2/callback`
-5. **Web Origins**: `https://webapp.example.com`
+1. **Client type**: `OpenID Connect`
+2. **Client ID**: `webapp_app`
+3. **Client authentication**: `On` (confidential client)
+4. **Authentication flow**: `Standard flow`
+5. **Valid redirect URIs**: `https://webapp.example.com/oauth2/callback`
+6. **Web origins**: `https://webapp.example.com`
+7. **Advanced → PKCE method**: `S256`
 
 Copy the client secret from the Credentials tab.
 
@@ -266,7 +291,7 @@ docker compose logs -f
 2. Nginx receives the request and calls `/oauth2/auth`
 3. OAuth2 Proxy checks for a valid session cookie—none exists
 4. Nginx gets a 401 and redirects to `/oauth2/sign_in`
-5. OAuth2 Proxy redirects the user to Keycloak's login page
+5. OAuth2 Proxy shows its sign-in page; the user clicks through to Keycloak's login page (with `OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true`, the redirect to Keycloak is immediate)
 6. User authenticates with Keycloak (password, MFA, whatever's configured)
 7. Keycloak redirects back to `/oauth2/callback` with an authorization code
 8. OAuth2 Proxy exchanges the code for tokens, validates them, creates a session
@@ -287,11 +312,17 @@ environment:
   - OAUTH2_PROXY_LOGGING_LEVEL=debug
 ```
 
-Check what headers are being forwarded:
+Check what headers are being forwarded. HTTP headers are not environment variables, so they won't show up in `env`; either enable request logging in the application, or temporarily point nginx at a header-echo backend such as `traefik/whoami`:
 
-```bash
-docker compose exec webapp env | grep -i forward
+```yaml
+  webapp:
+    image: traefik/whoami
+    command: ["--port", "8080"]
+    networks:
+      - proxy-webapp
 ```
+
+Browse to the application after signing in: `whoami` prints the request headers it received, including `X-Forwarded-User` and `X-Forwarded-Email`.
 
 ### Session Management
 
@@ -303,6 +334,8 @@ environment:
   - OAUTH2_PROXY_REDIS_CONNECTION_URL=redis://redis:6379
 ```
 
+Sessions stored in Redis are sensitive: protect Redis with a password and, where the traffic leaves the host, TLS (`rediss://` URL).
+
 ### Multiple Applications
 
 To protect multiple applications, you have two options:
@@ -311,7 +344,7 @@ To protect multiple applications, you have two options:
 
 **Option B**: Shared OAuth2 Proxy with path-based routing (more complex, shared sessions)
 
-I prefer Option A—each application gets its own stack, its own secrets, its own failure domain.
+Option A is usually the better default—each application gets its own stack, its own secrets, its own failure domain.
 
 ### Restricting Access
 
@@ -319,8 +352,10 @@ Limit access to specific groups or roles in Keycloak:
 
 ```yaml
 environment:
-  - OAUTH2_PROXY_ALLOWED_GROUPS=webapp-users
+  - OAUTH2_PROXY_ALLOWED_GROUPS=/webapp-users
 ```
+
+This requires the groups to be present in the token: add a **Group Membership** mapper to the client (token claim name `groups`), and use the full group path (`/webapp-users`) when "Full group path" is enabled, which is the mapper's default.
 
 Or restrict to specific email addresses:
 
@@ -331,10 +366,10 @@ environment:
 
 ### Health Checks and Monitoring
 
-The `/ping` endpoint on OAuth2 Proxy returns 200 when healthy. Monitor it:
+The `/ping` endpoint on OAuth2 Proxy returns 200 when healthy. Port 4180 is not published on the host, so check it from the nginx container, which shares a network with OAuth2 Proxy:
 
 ```bash
-curl -s http://localhost:4180/ping
+docker compose exec nginx wget -qO- http://oauth2-proxy:4180/ping
 ```
 
 ### Backup and Recovery
@@ -349,7 +384,7 @@ The session cookies are encrypted with `cookie_secret`. If you lose it, all user
 
 ## Security Considerations
 
-**Network isolation is critical.** The backend application must not be reachable except through Nginx. The `internal: true` network setting prevents direct access.
+**Network isolation is critical.** The backend application must not be reachable except through Nginx. The application sits only on the `internal: true` network `proxy-webapp`, which prevents direct access.
 
 **Header spoofing.** The application trusts `X-Forwarded-User`. An attacker who can reach the application directly could spoof this header. Network isolation prevents this.
 
@@ -375,4 +410,4 @@ The same approach works for:
 
 One proxy configuration, and suddenly that ancient application is part of your modern SSO infrastructure.
 
-The code is available on <https://github.com/AlphaJerboa/secure-infra-toolkit/tree/main/stacks/oauth2-proxy-keycloak>
+The code is available at <https://github.com/AlphaJerboa/secure-infra-toolkit/tree/main/stacks/oauth2-proxy-keycloak>.

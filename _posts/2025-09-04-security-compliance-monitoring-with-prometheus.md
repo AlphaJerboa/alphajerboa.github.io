@@ -14,6 +14,8 @@ excerpt: "Compliance monitoring using Prometheus."
 
 This post demonstrates how to configure Prometheus to automatically detect servers missing CrowdStrike Falcon endpoint protection agents.
 
+The queries rely on node_exporter's systemd collector, which is disabled by default: start node_exporter with `--collector.systemd`.
+
 ## Implementation
 
 ### PromQL Query
@@ -24,19 +26,19 @@ The core compliance check uses the following PromQL expression:
 group by (instance) (
   up{job="servers"}==1 
   unless on(instance) 
-  node_systemd_unit_state{name="falcon-sensor.service", state="active"}
+  node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1
 )
 ```
 
 **Query breakdown:**
 - `up{job="servers"}==1`: Identifies all actively monitored servers
-- `node_systemd_unit_state{name="falcon-sensor.service", state="active"}`: Selects instances where Falcon sensor service is active
+- `node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1`: Selects instances where the Falcon sensor service is active (the metric exposes one series per state with a value of 0 or 1, so the `== 1` filter is required; without it, a stopped sensor still has an `active` series with value 0 and would be excluded from the alert)
 - `unless on(instance)`: Excludes instances that match the condition
 - `group by (instance)`: Organizes results by host instance
 
 ### Alerting Rule Configuration
 
-Add this rule to your Prometheus configuration:
+Add this to a rule file referenced by `rule_files` in `prometheus.yml`:
 
 ```yaml
 {%raw%}
@@ -48,7 +50,7 @@ groups:
           group by (instance) (
             up{job="servers"}==1 
             unless on(instance) 
-            node_systemd_unit_state{name="falcon-sensor.service", state="active"}
+            node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1
           )
         for: 5m
         labels:
@@ -73,18 +75,21 @@ groups:
 group by (instance, environment) (
   up{job="servers", environment=~"production|staging"}==1 
   unless on(instance) 
-  node_systemd_unit_state{name="falcon-sensor.service", state="active"}
+  node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1
 )
 {%endraw%}
 ```
 
-**Grace period for new systems:**
+**Grace period after boot:**
+
+This variant suppresses the alert during the first hour after every boot (not only for newly provisioned systems), giving the sensor time to start:
+
 ```promql
 {%raw%}
 group by (instance) (
   up{job="servers"}==1 
   unless on(instance) 
-  node_systemd_unit_state{name="falcon-sensor.service", state="active"}
+  node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1
 ) 
 and on(instance) 
 (time() - node_boot_time_seconds) > 3600
@@ -97,7 +102,7 @@ and on(instance)
 group by (instance) (
   up{job="servers", falcon_required!="false"}==1 
   unless on(instance) 
-  node_systemd_unit_state{name="falcon-sensor.service", state="active"}
+  node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1
 )
 {%endraw%}
 ```
@@ -112,9 +117,9 @@ Monitor overall compliance status:
 count(up{job="servers"}==1)
 
 # Servers with active Falcon agents
-count(node_systemd_unit_state{name="falcon-sensor.service", state="active"})
+count(node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1)
 
 # Compliance percentage
-(count(node_systemd_unit_state{name="falcon-sensor.service", state="active"}) / count(up{job="servers"}==1)) * 100
+(count(node_systemd_unit_state{name="falcon-sensor.service", state="active"} == 1) / count(up{job="servers"}==1)) * 100
 {%endraw%}
 ```

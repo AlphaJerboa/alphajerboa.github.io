@@ -13,7 +13,7 @@ The kind of infrastructure I design and build. Each block describes a pattern I 
 <p class="stack">OpenBao · HSM · Ansible · sops/age · Vault Agent · ACME</p>
 <ul>
   <li><a href="{{ '/cloud/2026/03/30/secret-management-for-it-engineer.html' | relative_url }}">Secret management for IT engineers</a></li>
-  <li><a href="{{ '/security/automation/2024/09/03/integrating-ansible-vault-w-openbao.html' | relative_url }}">Integrating Ansible Vault with OpenBao</a></li>
+  <li><a href="{{ '/security/automation/2024/10/03/integrating-ansible-vault-w-openbao.html' | relative_url }}">Integrating Ansible Vault with OpenBao</a></li>
   <li><a href="{{ '/security/automation/2024/10/09/certificate-management-openbao-ansible.html' | relative_url }}">Storing certificates in OpenBao and deploying them with Ansible</a></li>
   <li><a href="{{ '/security/automation/2025/11/07/automated-root-password-rotation-openbao-ansible.html' | relative_url }}">Automated root password rotation</a></li>
   <li><a href="{{ '/cloud/automation/2026/04/23/semaphore-and-vault-agent.html' | relative_url }}">Securing Semaphore UI with Vault Agent</a></li>

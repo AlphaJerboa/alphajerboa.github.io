@@ -1,96 +1,102 @@
 ---
 layout: post
-title: "Headscale/Tailscale en production : retour d'expérience"
+title: "Headscale/Tailscale in production: lessons learned"
 date: 2026-08-25 07:10:00 +0000
 categories: [networking, security]
 tags: [tailscale,headscale,security]
 author: alphajerboa
 license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
-description: "Retour d'expérience sur headscale/tailscale en production : architecture, IaC, et pièges CGNAT/DNS/dual-NIC rencontrés après plusieurs mois d'exploitation."
+excerpt: "Running a self-hosted Headscale control plane for a whole fleet: architecture, IaC enrollment, and the CGNAT / DNS / dual-NIC pitfalls met after months in production."
 ---
 
-> **TL;DR** — Nous exploitons headscale comme control-plane auto-hébergé pour un mesh tailscale couvrant l'intégralité du parc : tous les serveurs cloud et tous les employés (pas de locaux physiques ni de site à raccorder), plus le réseau classique type vrack/VPC relié via un subnet router. Le tout est provisionné en IaC (cloud-init + terraform/ansible). Après plusieurs mois en production, le bilan est très positif : stabilité, ACL simples à maintenir, coût de possession faible. Quatre points d'attention opérationnels (CGNAT, versions client/serveur, DNS interne, interfaces dual-NIC) méritent d'être anticipés avant de généraliser.
+> **TL;DR** — Headscale as a self-hosted control plane for a Tailscale mesh covering a whole fleet: cloud servers, remote users (in a remote-first setup with no office to connect), and a classic private network (VPC) reached through a subnet router. Everything is provisioned as code (cloud-init + OpenTofu/Ansible). After several months in production the result is very positive: stable, ACLs easy to maintain, low cost of ownership. Four operational points deserve attention before rolling it out widely: CGNAT, client/server versions, internal DNS and dual-NIC instances.
 
 ---
 
-## Pourquoi headscale plutôt qu'un VPN classique
+## Why Headscale rather than a classic VPN
 
-- **Remplacer un concentrateur VPN centralisé.** Un IPsec/OpenVPN classique impose un point de défaillance unique et une ACL réseau qui grossit linéairement avec le nombre de flux. Le modèle mesh de tailscale déplace le filtrage sur chaque nœud, avec une ACL déclarative centrale.
-- **Garder le control-plane chez soi.** headscale réimplémente en open source le serveur de coordination de tailscale.io : distribution des clés WireGuard, résolution NAT, et policy ACL — sans dépendre du SaaS pour le plan de contrôle. Seul le trafic applicatif chiffré transite entre pairs (ou via DERP en dernier recours).
-- **Couvrir l'intégralité du parc, sans site physique.** Il n'y a ni bureau ni datacenter privé à raccorder : la totalité des serveurs cloud et des employés (100% télétravail — 5G, fibre) rejoint le même mesh. headscale est donc le seul plan de contrôle réseau de l'entreprise, pas un composant parmi d'autres.
-- **Raccorder un réseau classique (vrack/VPC).** Les plages réseau privées type vrack ou VPC sans agent tailscale installable sur chaque nœud, sont exposées au mesh via un unique subnet router plutôt qu'un agent par machine.
-- **Gagner en performance grâce à WireGuard et au mesh one-to-one.** WireGuard (kernel-space, chiffrement ChaCha20/Poly1305) affiche un débit et une latence nettement meilleurs qu'OpenVPN (user-space, overhead TLS) à charge CPU équivalente. Le modèle mesh amplifie ce gain : en hub-and-spoke, tout flux inter-nœuds traverse le concentrateur central et est plafonné par sa bande passante, alors qu'en mesh chaque paire de nœuds établit une connexion directe one-to-one, ce qui permet à un flux entre deux instances cloud de saturer la bande passante propre de ces deux instances plutôt que celle, partagée, d'un point central.
+- **Replace a central VPN concentrator.** A classic IPsec/OpenVPN setup is a single point of failure, and its network ACLs grow linearly with the number of flows. Tailscale's mesh model moves filtering to each node, driven by one central declarative policy.
+- **Keep the control plane in-house.** Headscale is an open-source implementation of the Tailscale coordination server: WireGuard key distribution, NAT traversal coordination and ACL policy — without depending on a SaaS for the control plane. Only encrypted application traffic flows between peers (or through a DERP relay as a last resort).
+- **Cover the whole fleet, with no physical site.** When there is no office or private datacenter to connect, all servers and all users join the same mesh. Headscale then becomes *the* network control plane, not one component among others.
+- **Reach a classic private network.** Private ranges (VPC or similar) where an agent cannot be installed on every node are exposed to the mesh through a subnet router instead of one agent per machine.
+- **Better performance with WireGuard and a one-to-one mesh.** WireGuard (in-kernel, ChaCha20-Poly1305) delivers noticeably better throughput and latency than OpenVPN (user space, TLS overhead) for the same CPU. The mesh amplifies the gain: in hub-and-spoke every flow crosses the concentrator and is capped by its bandwidth, whereas in a mesh each pair of nodes talks directly, so a flow between two cloud instances can use their own bandwidth instead of a shared central link.
 
 ---
 
 ## Architecture overview
 
 ```
-                         FR CLOUD PROVIDER
+                           CLOUD PROVIDER
                     +-----------------------+
                     |   headscale server    |
-                    |  (control-plane only) |
+                    |  (control plane only) |
                     +-----------+-----------+
                                 |
-                (coordination WireGuard, pas de trafic applicatif)
+                 (coordination only, no application traffic)
                                 |
         +-----------------------+------------------------+
         |                       |                        |
 +---------------+       +---------------+        +------------------+
-| Instances IP  |       | Employés      |        | Subnet router    |
-| publique (SG: |       | 100% télétravail|      | (passerelle vers |
-| inout_tailscale)      | 5G / fibre    |        | réseau classique)|
+| Instances with|       | Remote users  |        | Subnet router    |
+| public IP (SG:|       | (5G / fibre)  |        | (gateway to the  |
+| inout_tailscale)      |               |        | private network) |
 +-------+-------+       +---------------+        +--------+---------+
         |                                                  |
-   trafic direct                                   advertise-routes
-   peer-to-peer                                     vers vrack / VPC
-   (WireGuard UDP)                                          |
+   direct traffic                                  advertise-routes
+   peer-to-peer                                    to the private network
+   (WireGuard UDP)                                         |
                                                   +-----------+-----------+
-                                                  |   vrack / VPC privé   |
-                                                  | (bases, cluster k8s)  |
+                                                  |  private network/VPC  |
+                                                  | (databases, k8s, ...) |
                                                   +-----------------------+
 ```
 
 **Key points**
 
-- Aucun site physique ni bureau : l'intégralité du parc (serveurs et employés) est rattachée au même mesh, headscale est le plan de contrôle réseau unique de l'entreprise.
-- Le serveur headscale ne voit **que** le trafic de coordination ; les flux applicatifs sont peer-to-peer en WireGuard, sauf repli sur un relais DERP si le NAT traversal échoue.
-- Chaque instance cloud a une IP publique dédiée (IPv6 privilégié quand disponible) et un unique security group `inout_tailscale` couvrant WireGuard UDP, l'accès sortant à l'API headscale, et un accès entrant restreint (ICMP, sources management/EASM).
-- Le subnet router est le seul nœud à annoncer des routes (`--advertise-routes`) vers les plages privées du vrack/VPC, évitant d'installer un agent sur chaque machine du réseau classique.
+- No office or physical site: the whole fleet (servers and users) is attached to the same mesh; Headscale is the single network control plane.
+- The Headscale server **only** sees coordination traffic; application flows are peer-to-peer over WireGuard, except when NAT traversal fails and a DERP relay is used.
+- Each cloud instance has a dedicated public IP (IPv6 preferred when available) and a single security group, `inout_tailscale`, covering WireGuard UDP, outbound access to the Headscale API and a restricted inbound access (ICMP, management and external attack-surface monitoring sources).
+- The subnet router is the only node advertising routes (`--advertise-routes`) to the private ranges, so no agent is needed on every machine of the classic network.
 
 ---
 
-## Prérequis
+## Prerequisites
 
-> **Note :** headscale suit son propre cycle de release, distinct de celui de tailscale.io. Vérifier la matrice de compatibilité protocolaire avant toute montée de version majeure — un client trop récent peut négocier des fonctionnalités que le control-plane headscale ne comprend pas encore.
+> **Note:** Headscale has its own release cycle, separate from Tailscale's. Check the client compatibility notes before any major upgrade — a client that is too recent may negotiate features the Headscale control plane does not understand yet.
 
 ---
 
-## Tutorial: Déploiement du serveur headscale
+## Tutorial: deploying the Headscale server
 
-### 1. Isoler le control-plane dans son propre security group
+### 1. Isolate the control plane in its own security group
 
-Le serveur headscale n'a besoin que du port HTTPS (API/registration) et, si les DERP embarqués sont utilisés, du port UDP correspondant. Ne pas le mélanger avec le security group `inout_tailscale` des nœuds du mesh : ce dernier est fait pour du trafic de pairs, pas pour l'API de coordination.
-
-```
-# exemple de règle SG dédiée au control-plane
-ingress: tcp/443 from 0.0.0.0/0   # API headscale (registration, auth)
-ingress: udp/3478 from 0.0.0.0/0  # STUN/DERP si activé
-egress: tcp/443 # Peut être restreint a la liste des serveurs DERP utilisés (region_id)
-```
-
-### 2. Installer et exposer headscale
+The Headscale server only needs HTTPS (API/registration) and, if the embedded DERP server is enabled, its STUN port. Do not mix it with the `inout_tailscale` security group of the mesh nodes: that one is meant for peer traffic, not for the coordination API.
 
 ```
-curl -fsSL https://github.com/juanfont/headscale/releases/latest/download/headscale_linux_amd64.deb -o headscale.deb
-dpkg -i headscale.deb
+# example rules for the control plane security group
+ingress: tcp/443 from 0.0.0.0/0   # Headscale API (registration, auth)
+ingress: udp/3478 from 0.0.0.0/0  # STUN, if the embedded DERP server is enabled
+egress:  tcp/443                  # can be restricted to the DERP servers in use
+```
+
+### 2. Install and expose Headscale
+
+Pin the version and verify the package before installing it:
+
+```
+HEADSCALE_VERSION=0.26.1   # pick the release you validated
+BASE=https://github.com/juanfont/headscale/releases/download/v${HEADSCALE_VERSION}
+curl -fsSLO "${BASE}/headscale_${HEADSCALE_VERSION}_linux_amd64.deb"
+curl -fsSLO "${BASE}/checksums.txt"
+sha256sum --ignore-missing -c checksums.txt
+dpkg -i "headscale_${HEADSCALE_VERSION}_linux_amd64.deb"
 systemctl enable --now headscale
 ```
 
-> Note : mettre un reverse proxy TLS (nginx/caddy) devant l'API headscale plutôt que d'exposer son TLS interne directement — ça simplifie la rotation de certificats et l'ajout de règles de rate-limiting sur l'endpoint de registration.
+> Note: put a TLS reverse proxy (nginx, Caddy) in front of the Headscale API rather than exposing its own TLS directly — it simplifies certificate rotation and lets you rate-limit the registration endpoint.
 
-Le endpoint de registration étant exposé publiquement, il est scanné en continu. Un fail2ban sur les logs du reverse proxy bannit automatiquement les sources générant des erreurs 400/401/404 répétées :
+The registration endpoint is public, so it is scanned continuously. A fail2ban jail on the reverse proxy logs automatically bans sources that generate repeated 400/401/404 errors:
 
 ```
 # /etc/fail2ban/filter.d/headscale-scan.conf
@@ -116,36 +122,42 @@ systemctl enable --now fail2ban
 fail2ban-client status headscale-scan
 ```
 
-**Critical :** filtrer uniquement sur le log du reverse proxy, pas sur celui de headscale lui-même — le reverse proxy voit la source réelle avant tout NAT/proxy interne, alors que headscale ne verrait que l'IP du proxy si le filtre y était appliqué.
+**Critical:** filter on the reverse proxy log, not on Headscale's own log — the reverse proxy sees the real client address, whereas Headscale would only see the proxy's IP.
 
-### 3. Déclarer les tags ACL et la policy
+### 3. Declare the ACL tags and the policy
 
+The Headscale policy is a HuJSON file (JSON with comments). Users are referenced as `name@` in recent versions; check the policy documentation of the version you run.
+
+```json
+{
+  "tagOwners": {
+    "tag:cloud-instance": ["admin@"],
+    "tag:subnet-router":  ["admin@"]
+  },
+  "acls": [
+    // instances may reach the private ranges advertised by the subnet router
+    { "action": "accept", "src": ["tag:cloud-instance"], "dst": ["10.20.0.0/16:*", "10.30.0.0/16:*"] }
+  ]
+}
 ```
-tagOwners:
-  tag:cloud-instance: ["user:admin"]
-  tag:subnet-router: ["user:admin"]
 
-acls:
-  - action: accept
-    src: ["tag:cloud-instance"]
-    dst: ["tag:subnet-router:*"]
-```
+Note that a destination such as `tag:subnet-router:*` only allows traffic to the router itself; to reach the networks behind it, the ACL must target the advertised ranges.
 
-**Critical :** sans policy ACL explicite, headscale retombe sur un mode "allow all" entre pairs enregistrés — acceptable en POC, jamais en production. Définir la policy *avant* d'enregistrer le premier nœud métier.
+**Critical:** without an explicit policy, Headscale allows all traffic between registered peers — acceptable for a proof of concept, never in production. Define the policy *before* registering the first real node.
 
 ---
 
-## Tutorial: Intégration des serveurs cloud (IaC)
+## Tutorial: enrolling cloud servers (IaC)
 
-### 4. Définir le security group `inout_tailscale`
+### 4. Define the `inout_tailscale` security group
 
-> Note : la syntaxe ci-dessous est générique (pseudo-notation `IN`/`OUT ACCEPT -p ... -dport ...`) et sert à décrire l'intention de chaque règle, pas une syntaxe exacte à copier-coller. Chaque provider a son propre format de security group (OVH, Scaleway, AWS, etc.) — seule la liste des flux (protocole, port, sens, source/destination) est à reproduire telle quelle.
+> Note: the syntax below is a generic pseudo-notation describing the intent of each rule. Every provider has its own security group format; only the list of flows (protocol, port, direction, source/destination) matters.
 
-Règles réelles utilisées en production pour le security group appliqué à toutes les instances du mesh :
+Rule set applied to every instance of the mesh:
 
 ```
 [group inout_tailscale]
-OUT ACCEPT -dest headscale -p tcp -dport 443 
+OUT ACCEPT -dest headscale -p tcp -dport 443
 OUT ACCEPT -dest headscaleIP6 -p tcp -dport 443
 OUT ACCEPT -p udp -dport 41641
 OUT ACCEPT -p udp -sport 41641
@@ -153,27 +165,27 @@ IN  ACCEPT -p udp -dport 41641
 OUT ACCEPT -p udp -dport 3478 # STUN
 ```
 
-- `OUT ... -dest headscale -p tcp -dport 8080/443` (+ variante `headscaleIP6`) : trafic sortant vers l'API headscale, en v4 et v6, sur les deux ports utilisés selon la configuration du reverse proxy devant headscale (443 en façade, 8080 en direct si besoin).
-- `OUT/IN ... -p udp -dport/-sport 41641` : port de données WireGuard de tailscale, ouvert dans les deux sens pour permettre le hole-punching UDP entre pairs.
-- `OUT ... -p udp -dport 3478 # STUN` : nécessaire à la découverte NAT (STUN) avant l'établissement de la connexion directe peer-to-peer.
+- `OUT ... -dest headscale -p tcp -dport 443` (and its IPv6 variant): outbound traffic to the Headscale API through its reverse proxy.
+- `OUT/IN ... -p udp -dport/-sport 41641`: Tailscale's WireGuard data port, open in both directions to allow UDP hole punching between peers.
+- `OUT ... -p udp -dport 3478`: STUN, needed to discover the public mapping before a direct peer-to-peer connection is set up.
 
-> Note : aucune règle `OUT ACCEPT` générique n'est présente — le trafic sortant hors de cette liste (donc hors mesh) n'est pas couvert par `inout_tailscale` et doit être traité par un security group ou un exit node séparé, jamais ajouté ad-hoc dans ce groupe (détail à l'étape suivante).
+> Note: there is no generic `OUT ACCEPT` rule — outbound traffic outside the mesh is not covered by `inout_tailscale` and must be handled by a separate security group or an exit node, never added ad hoc to this group (see next step).
 
-### 5. Gérer le trafic sortant hors mesh
+### 5. Handle outbound traffic outside the mesh
 
-`inout_tailscale` ne couvre volontairement que les flux du mesh (WireGuard, API headscale, monitoring). Le trafic sortant hors mesh doit être traité séparément, via l'une de ces trois options — à trancher explicitement plutôt que par défaut :
+`inout_tailscale` deliberately covers only mesh flows (WireGuard, Headscale API, monitoring). Outbound traffic outside the mesh must be handled separately, with one of these options — chosen explicitly rather than by default:
 
-- **Sortie WAN directe** : acceptable pour des VM à IP publique dont les besoins sortants sont connus et limités (mises à jour OS, dépôts de paquets) — mais chaque flux doit être une règle explicite d'un security group dédié, pas un `ACCEPT ALL`.
-- **Proxy web Squid** : centralise et journalise les sorties HTTP/HTTPS des instances qui n'ont pas besoin d'accès direct au WAN, avec une whitelist de domaines — utile pour les instances sans IP publique ou pour renforcer l'auditabilité des flux sortants.
-- **Exit node au niveau du mesh** : un nœud tailscale dédié (`tailscale up --advertise-exit-node`) fait office de sortie WAN commune pour les instances qui n'annoncent pas de route sortante propre — mutualise le point de sortie et permet d'y appliquer une politique de filtrage unique côté exit node plutôt que sur chaque instance.
+- **Direct WAN egress**: acceptable for instances with a public IP whose outbound needs are known and limited (OS updates, package repositories) — each flow is an explicit rule of a dedicated security group, never an `ACCEPT ALL`.
+- **Squid web proxy**: centralises and logs HTTP/HTTPS egress with a domain allowlist — useful for instances without a public IP, or to improve the auditability of outbound flows.
+- **Mesh exit node**: a dedicated Tailscale node (`tailscale up --advertise-exit-node`) acts as a common WAN exit, with a single filtering policy applied on the exit node rather than on every instance.
 
-Dans notre cas : dépôts de paquets et registry de containers sont internes (mirroir local, pas de sortie WAN nécessaire pour les mises à jour ou le pull d'images), et le proxy web ne sert que pour les flux résiduels — peu nombreux, par exemple la récupération de feeds CVE — plutôt que pour un usage sortant généralisé.
+A setup that works well: internal package mirrors and container registry (no WAN access needed for updates or image pulls), and a web proxy only for the few remaining flows, such as fetching CVE feeds.
 
-**Critical :** que l'option choisie soit la sortie directe, Squid ou l'exit node, elle doit être définie *avant* la mise en production de l'instance — un trafic sortant non tranché à ce stade finit presque toujours en règle `ACCEPT ALL` ajoutée dans l'urgence pour débloquer un déploiement.
+**Critical:** whichever option is chosen, decide it *before* the instance goes to production — undecided egress almost always ends up as an `ACCEPT ALL` rule added in a hurry to unblock a deployment.
 
-### 6. cloud-init pour l'enrôlement automatique
+### 6. cloud-init for automatic enrollment
 
-Chaque instance rejoint le mesh dès son provisioning, sans intervention manuelle post-boot :
+Each instance joins the mesh during provisioning, with no manual post-boot step:
 
 ```
 runcmd:
@@ -186,14 +198,13 @@ runcmd:
     --advertise-tags=${acl_tags}
     --accept-routes
     --accept-dns
-  - systemctl enable --now tailscaled
 ```
 
-`${auth_key}` doit être une pré-auth key générée par instance (via terraform et le provider awlsring/headscale par exemple qui utilise l'API headscale), jamais une clé statique partagée entre plusieurs machines : une clé compromise ne doit exposer qu'un seul nœud, révocable individuellement.
+`${auth_key}` must be a pre-auth key generated per instance (for example with OpenTofu and a Headscale provider calling the Headscale API), never a static key shared by several machines: a leaked key must expose a single node, revocable on its own. Prefer single-use keys with a short expiry.
 
-> Note : `--accept-routes` est nécessaire pour que l'instance profite des routes annoncées par le subnet router (vrack/k8s) ; `--accept-dns` délègue la résolution au DNS interne poussé par headscale (voir étape 8).
+> Note: `--accept-routes` is required for the instance to use the routes advertised by the subnet router; `--accept-dns` delegates resolution to the internal DNS pushed by Headscale (see step 8). In production, install a pinned client version from the package repository rather than the latest one (see *Points of attention*).
 
-### 7. Déployer le subnet router vers le réseau classique (vrack/VPC)
+### 7. Deploy the subnet router to the private network
 
 ```
 tailscale up \
@@ -203,18 +214,24 @@ tailscale up \
   --advertise-routes=10.20.0.0/16,10.30.0.0/16
 ```
 
-Puis approuver les routes côté serveur (elles ne sont pas actives tant que non validées) :
+Then approve the routes on the server (they are not active until approved):
 
 ```
-headscale routes enable -r <route_id>
+# Headscale >= 0.26
+headscale nodes list-routes
+headscale nodes approve-routes --identifier <node-id> --routes 10.20.0.0/16,10.30.0.0/16
+
+# older versions
+headscale routes enable -r <route-id>
 ```
 
-**Critical :** le subnet router est un point de défaillance unique pour tout le trafic vers le réseau privé classique. Prévoir un second routeur en standby avec les mêmes routes annoncées — headscale fait de l'ECMP basique entre routeurs valides pour la même plage.
+**Critical:** the subnet router is a single point of failure for all traffic to the private network. Deploy a second router advertising the same ranges: Headscale fails over to it when the primary goes offline (high availability, not load balancing).
 
-### 8. Résoudre le DNS interne du mesh
+### 8. Internal DNS for the mesh
 
 ```
 dns:
+  magic_dns: true
   base_domain: internal.example.com
   nameservers:
     global: ["10.20.0.53"]
@@ -224,74 +241,86 @@ dns:
       value: "203.0.113.10"
 ```
 
-> **Note critique :** ajoutez systématiquement une entrée DNS statique (`extra_records`) pointant vers l'IP publique du serveur headscale lui-même. Sans ça, un client qui perd sa résolution DNS interne (ex. redémarrage du resolver du mesh) ne peut plus recontacter headscale pour rétablir sa connexion — dépendance circulaire classique qui bloque le nœud jusqu'à intervention manuelle.
+> **Important:** always add a static record (`extra_records`) pointing to the public IP of the Headscale server itself. Without it, a client that loses its internal resolution (for instance when the mesh resolver restarts) can no longer reach Headscale to restore its connection — a classic circular dependency that leaves the node stuck until someone intervenes.
 
 ---
 
-## Tutorial: Intégration des télétravailleurs
+## Tutorial: enrolling remote users
 
-### 9. Enrôlement client desktop
+### 9. Desktop client enrollment
 
 ```
 tailscale up --login-server=${headscale_endpoint} --hostname=laptop-jdoe
 ```
 
-L'utilisateur valide l'enrôlement via le lien d'authentification renvoyé, headscale génère la clé WireGuard côté device.
+The user validates the enrollment through the returned authentication link (or OIDC if configured); the WireGuard key is generated on the device.
 
-### 10. Gérer les opérateurs derrière CGNAT
+### 10. ISPs behind CGNAT
 
-**Critical :** certains opérateurs mobiles/fibre (Orange Belgique notamment, dans notre retour d'expérience) placent leurs abonnés derrière du CGNAT, empêchant tout NAT traversal direct UDP hole-punching. Le client bascule alors en relais DERP, avec une latence et un débit dégradés.
+**Critical:** some mobile and fibre ISPs put their subscribers behind carrier-grade NAT, which can prevent direct UDP hole punching. The client then falls back to a DERP relay, with higher latency and lower throughput.
 
 ```
-# forcer/vérifier le mode DERP en diagnostic
+# diagnose: NAT type, DERP latency, direct vs relayed path
 tailscale netcheck
 tailscale ping <peer-hostname>
 ```
 
-> Note : héberger son propre relais DERP dans le même cloud provider que le serveur headscale réduit la latence pour les clients coincés en CGNAT, plutôt que de dépendre des DERP publics de tailscale.io.
+> Note: hosting your own DERP relay with the same cloud provider as the Headscale server reduces latency for clients stuck behind CGNAT, instead of relying on Tailscale's public DERP servers.
 
-> Note : le CGNAT est une réponse à la pénurie d'adresses IPv4. La plupart des FAI qui appliquent du CGNAT sur IPv4 proposent en parallèle une connectivité IPv6 native non soumise au NAT. Exposer le serveur headscale (et le relais DERP) en IPv6 permet à ces clients de rétablir une connexion directe peer-to-peer plutôt que de rester cantonnés au relais, sans dépendre d'un changement côté opérateur.
+> Note: CGNAT is a response to IPv4 exhaustion, and most ISPs that use it also offer native IPv6 without NAT. Exposing the Headscale server (and the DERP relay) over IPv6 lets these clients establish direct peer-to-peer connections again, without waiting for any change on the ISP side.
 
 ---
 
-## Points d'attention en production
+## Points of attention in production
 
-- **CGNAT côté FAI grand public.** Voir étape 10, *Gérer les opérateurs derrière CGNAT*, pour le détail du problème et les deux contournements (relais DERP auto-hébergé, exposition IPv6).
-- **Cycle de version client/serveur à maîtriser.** Les clients tailscale se mettent souvent à jour automatiquement via le gestionnaire de paquets OS, plus vite que le cycle de validation du serveur headscale. Épingler la version du client dans le provisioning IaC permet de garder le contrôle du calendrier de montée de version plutôt que de le subir.
-- **Routage sur les instances dual-NIC.** Sur une instance avec une interface publique et une interface privée (vrack/VPC), il faut exclure explicitement l'interface privée du routage tailscale (`tailscale set` + `--exit-node-allow-lan-access=false`) pour garantir que tout le trafic mesh passe par l'interface publique dédiée, et non par la mauvaise route source.
-- **Filtrage du trafic sortant direct.** `inout_tailscale` ne couvre que le trafic mesh (voir étape 5, *Gérer le trafic sortant hors mesh*) : le choix entre sortie WAN directe, proxy Squid ou exit node doit être tranché dès le provisioning initial, pas ajouté en correctif une fois l'instance en production.
+- **CGNAT on consumer ISPs.** See step 10 for the problem and the two workarounds (self-hosted DERP, IPv6).
+- **Control the client/server version cycle.** Tailscale clients often update automatically through the OS package manager, faster than you validate new Headscale releases. Pinning the client version in the IaC keeps the upgrade schedule under your control.
+- **Dual-NIC clients.** On a node with both a public and a private interface, tailscaled also discovers peer endpoints on the private network and may try to use them, so mesh traffic takes the wrong path. The fix that worked: forbid tailscaled's own sockets from talking to the private ranges with systemd's `IPAddressDeny=`. WireGuard traffic then always goes through the public interface; the restriction applies to the service's sockets, not to the traffic the node routes through the mesh.
+
+  ```
+  # /etc/systemd/system/tailscaled.service.d/ip-address-deny.conf
+  [Service]
+  IPAddressDeny=10.20.0.0/16 10.30.0.0/16
+  ```
+
+  ```
+  systemctl daemon-reload && systemctl restart tailscaled
+  ```
+
+  `IPAddressDeny=` relies on cgroup v2 and eBPF, available on current distributions; deploy the drop-in from your IaC along with the client.
+- **Filter direct outbound traffic.** `inout_tailscale` only covers mesh traffic (see step 5): decide between direct egress, Squid or an exit node during initial provisioning, not as a fix once the instance is in production.
 
 ---
 
 ## Security considerations
 
-- **Pre-auth keys ephemeral et à usage unique.** Chaque instance reçoit sa propre clé, jamais partagée, révocable indépendamment en cas de compromission.
-- **ACL par tags, pas par IP.** Les règles s'appuient sur `tag:cloud-instance` / `tag:subnet-router` plutôt que sur des plages IP qui changent à chaque redéploiement d'instance.
-- **Rotation des clés WireGuard.** headscale régénère automatiquement les clés de session ; s'assurer que l'intervalle de rotation (`ephemeral_node_inactivity_timeout`) est cohérent avec la politique de purge des instances éphémères.
-- **TLS obligatoire sur l'API headscale, couplé à un fail2ban.** Le endpoint de registration ne doit jamais être exposé en clair, même en interne — c'est la porte d'entrée pour enrôler un nouveau nœud dans le mesh. Un fail2ban sur les logs du reverse proxy (voir étape 2) complète le TLS en bannissant automatiquement les sources qui scannent l'endpoint (400/401/404 répétés).
-- **Isolation stricte du security group `inout_tailscale`.** Seules les règles nécessaires au mesh y figurent (WireGuard UDP, sortant vers l'API headscale, ICMP/monitoring, sources management/EASM nommées) ; aucune règle sortante générique n'y est ajoutée — toute exposition WAN additionnelle passe par un security group ou un exit node dédié.
-- **Audit des routes approuvées.** Chaque `headscale routes enable` doit être tracé (qui, quand, quelle plage) — c'est la seule porte d'entrée vers l'infra legacy non-mesh.
+- **Per-instance, single-use pre-auth keys.** Each instance gets its own key, never shared, revocable independently if compromised; use ephemeral nodes for short-lived workloads.
+- **ACLs based on tags, not IPs.** Rules use `tag:cloud-instance` / `tag:subnet-router` rather than mesh IPs that change when instances are redeployed.
+- **Keys and expiry.** WireGuard session keys are rotated automatically by the protocol; the lever you control is the *node key expiry* (force periodic re-authentication of user devices) and `ephemeral_node_inactivity_timeout`, which defines how quickly offline ephemeral nodes are purged.
+- **TLS on the Headscale API, plus fail2ban.** The registration endpoint must never be exposed in clear text, even internally — it is the door to enrolling a new node in the mesh. fail2ban on the reverse proxy logs (step 2) bans sources that scan it.
+- **Strict isolation of `inout_tailscale`.** Only the rules the mesh needs (WireGuard UDP, outbound to the Headscale API, ICMP/monitoring, named management sources); no generic outbound rule — any additional WAN exposure goes through a dedicated security group or exit node.
+- **Audit route approvals.** Every route approval must be traced (who, when, which range): it is the only door to the non-mesh legacy network.
 
 ---
 
-## Comparaison : headscale vs. tailscale SaaS vs. VPN classique (IPsec/OpenVPN)
+## Comparison: Headscale vs Tailscale SaaS vs classic VPN (IPsec/OpenVPN)
 
-| Critère                     | VPN classique (IPsec/OpenVPN) | tailscale SaaS | headscale (self-hosted) |
-| ---------------------------- | ------------------------------ | ---------------- | ------------------------- |
-| Contrôle du control-plane    | Total (auto-hébergé)           | Aucun (SaaS tiers) | **Total (auto-hébergé)** |
-| Modèle réseau                | Hub-and-spoke                  | Mesh              | **Mesh** |
-| Gestion ACL                  | Manuelle, par flux              | Déclarative, centralisée | **Déclarative, centralisée** |
-| Coût récurrent                | Infra seule                    | Abonnement par device | **Infra seule** |
-| Support officiel              | Variable selon éditeur          | **Oui (SLA)** | Communautaire |
-| Effort de maintenance         | Élevé (règles firewall statiques)| **Faible** | Moyen (upgrades serveur à suivre) |
-| Compatibilité réseau classique (vrack/VPC) | Native                | Via subnet router | **Via subnet router** |
+| Criterion                    | Classic VPN (IPsec/OpenVPN) | Tailscale SaaS | Headscale (self-hosted) |
+| ---------------------------- | --------------------------- | -------------- | ----------------------- |
+| Control plane ownership      | Full (self-hosted)          | None (third-party SaaS) | **Full (self-hosted)** |
+| Network model                | Hub-and-spoke               | Mesh           | **Mesh** |
+| ACL management               | Manual, per flow            | Declarative, central | **Declarative, central** |
+| Recurring cost               | Infrastructure only         | Per-user subscription | **Infrastructure only** |
+| Official support             | Depends on vendor           | **Yes (SLA)**  | Community |
+| Maintenance effort           | High (static firewall rules) | **Low**       | Medium (server upgrades to follow) |
+| Classic private network      | Native                      | Via subnet router | **Via subnet router** |
 
 ---
 
 ## References
 
-- [Headscale — documentation officielle](https://headscale.net/)
-- [Headscale — dépôt GitHub et releases](https://github.com/juanfont/headscale)
-- [Tailscale — documentation client](https://tailscale.com/kb/)
+- [Headscale — official documentation](https://headscale.net/)
+- [Headscale — GitHub repository and releases](https://github.com/juanfont/headscale)
+- [Tailscale — client documentation](https://tailscale.com/kb/)
 - [Tailscale — release notes](https://tailscale.com/changelog)
 - [Tailscale ACL syntax reference](https://tailscale.com/kb/1018/acls)

@@ -7,7 +7,7 @@ tags: [ansible, prometheus, grafana]
 author: alphajerboa
 license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
-excerpt: "Turn unattended upgrades on Debian systems"
+excerpt: "Turn on unattended upgrades on Debian systems"
 ---
 
 
@@ -34,18 +34,22 @@ Automate the deployment across multiple servers using this playbook:
   ansible.builtin.file:
     path: "/etc/systemd/system/apt-daily-upgrade.timer.d/"
     state: directory
+    owner: root
+    group: root
+    mode: "0755"
   become: true
 
 - name: Copy unattended configuration files
-  copy:
+  ansible.builtin.copy:
     src: "{{ item.src }}"
     dest: "{{ item.dest }}"
-    mode: 0640
+    owner: root
     group: root
-  with_items:
+    mode: "0640"
+  loop:
     - src: "files/50unattended-upgrades"
       dest: "/etc/apt/apt.conf.d/50unattended-upgrades"
-    - src: "files/50uapt-periodic"
+    - src: "files/50apt-periodic"
       dest: "/etc/apt/apt.conf.d/50apt-periodic"
     - src: "files/apt-daily-upgrade.timer.override.conf"
       dest: "/etc/systemd/system/apt-daily-upgrade.timer.d/override.conf"
@@ -61,42 +65,45 @@ Automate the deployment across multiple servers using this playbook:
 ```yaml
 ---
 - name: Reload systemd
-  ansible.builtin.shell:
-    cmd: systemctl daemon-reload
+  ansible.builtin.systemd_service:
+    daemon_reload: true
   become: true
 ```
 
 ### Required Files
 
 Create the required files:
-```
+```text
 ─── files/
     ├── 50apt-periodic
     ├── 50unattended-upgrades
     └── apt-daily-upgrade.timer.override.conf
 ```
 
-The file files/apt-daily-upgrade.timer.override.conf can be used to override default schedule
-```
+The file files/apt-daily-upgrade.timer.override.conf can be used to override the default schedule:
+```ini
 [Timer]
 OnCalendar=
 OnCalendar=Mon *-*-* 06:00:00
 ```
 
-Create the file files/50apt-periodic
-```
-# Increase verbose to get activity details in journald
+Create the file files/50apt-periodic:
+```text
+# Increase verbosity to get activity details in journald
 APT::Periodic::Verbose "2";
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 ```
 
-Finetune the file 50unattended-upgrades, specially the section Unattended-Upgrade::Package-Blacklist in a production environment, here is an extract:
-```
+Fine-tune the file 50unattended-upgrades, especially the section Unattended-Upgrade::Package-Blacklist in a production environment. Here is an extract:
+```text
 [...]
 Unattended-Upgrade::Package-Blacklist {
 
     // Prevent docker containers restart
+    // Note: docker-ce and friends come from download.docker.com, which is not
+    // in the default Origins-Pattern, so these entries only matter if you
+    // added that origin. docker.io is the Debian package.
     "docker-ce";
     "docker-ce-cli";
     "containerd.io";
@@ -104,20 +111,25 @@ Unattended-Upgrade::Package-Blacklist {
     "docker-buildx-plugin";
     "docker.io";
 
-    // Prevent critical packages autoupgrade to avoid system instability, keep it manual
-    "systemd";
+    // Only block these if you patch them manually within a defined SLA,
+    // alerted by the rules below
     "dbus";
     "udev";
-    "openssh-server";
 
-    // Prevent wazuh agent version mismach with server
+    // Prevent wazuh agent version mismatch with server
     "wazuh-agent";
 
 };
 [...]
 ```
 
+A word of caution on the blacklist: do not block `openssh-server` or `systemd` from automatic security updates. Those are exactly the packages that receive critical fixes (for example regreSSHion, CVE-2024-6387, in OpenSSH). If you still decide to hold back a package, only do so if you patch it manually within a defined SLA, alerted by the rules below.
+
+The Docker packages (`docker-ce`, `docker-ce-cli`, `containerd.io`, the plugins) come from `download.docker.com`, which is not part of the default `Unattended-Upgrade::Origins-Pattern`. Blacklisting them is therefore redundant unless you added that origin.
+
 ## Monitoring with Prometheus
+
+The metrics used below are not exposed by node_exporter itself: they come from its textfile collectors `apt_info.py` (`apt_upgrades_pending`) and `reboot-required` (`node_reboot_required`), shipped in the Debian package `prometheus-node-exporter-collectors`.
 
 ### Prometheus Query
 
@@ -136,14 +148,14 @@ Add these alert rules to your Prometheus configuration to get notified about pen
 groups:
   - name: debian_updates
     rules:
-      - alert: PendingSecurityUpdates
+      - alert: PendingUpdates
         expr: apt_upgrades_pending > 0
         for: 24h
         labels:
           severity: warning
         annotations:
           summary: "Server {{ $labels.instance }} has pending updates"
-          description: "{{ $labels.instance }} has {{ $value }} pending security updates for more than 24 hours"
+          description: "{{ $labels.instance }} has {{ $value }} pending updates for more than 24 hours"
 
       - alert: RebootRequired
         expr: node_reboot_required > 0
@@ -164,6 +176,8 @@ groups:
           description: "{{ $labels.instance }} has {{ $value }} pending updates, immediate attention required"
 {%endraw%}
 ```
+
+`apt_upgrades_pending` counts all pending upgrades, not only security ones. To alert on security updates only, filter on the `origin` label (for example `apt_upgrades_pending{origin=~".*security.*"}`; check the label values exposed on your hosts).
 
 ### Grafana Dashboard
 
@@ -279,7 +293,6 @@ Import this dashboard configuration for a clean view of pending updates:
           }
         ]
       },
-      "pluginVersion": "11.6.1",
       "targets": [
         {
           "datasource": {
@@ -410,7 +423,6 @@ Import this dashboard configuration for a clean view of pending updates:
         "textMode": "value_and_name",
         "wideLayout": true
       },
-      "pluginVersion": "11.6.1",
       "targets": [
         {
           "datasource": {
@@ -434,7 +446,7 @@ Import this dashboard configuration for a clean view of pending updates:
     "from": "now-1h",
     "to": "now"
   },
-  "timezone": "Europe/Paris",
+  "timezone": "browser",
   "title": "🔒 Debian Security Updates Dashboard",
   "uid": "debian_updates_dashboard",
   "version": 1
@@ -445,7 +457,7 @@ Import this dashboard configuration for a clean view of pending updates:
 
 ## Troubleshooting
 
-Check service status:
+Check the service status:
 
 ```bash
 sudo systemctl status unattended-upgrades
@@ -456,5 +468,6 @@ View recent upgrade logs:
 
 ```bash
 sudo tail -f /var/log/unattended-upgrades/unattended-upgrades.log
+sudo journalctl -u apt-daily-upgrade.service
 ```
 

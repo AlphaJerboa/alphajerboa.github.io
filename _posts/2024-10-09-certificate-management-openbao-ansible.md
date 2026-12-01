@@ -7,7 +7,7 @@ tags: [letsencrypt, ansible, openbao]
 author: alphajerboa
 license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
-excerpt: "Certificate management with Openbao and Ansible"
+excerpt: "Certificate management with OpenBao and Ansible"
 ---
 
 
@@ -24,10 +24,12 @@ First, we'll store the DNS registrar API key in OpenBao, which will be used for 
 
 ```bash
 {%raw%}
-# Store the DNS registrar API key in OpenBao
-bao kv put -mount kv cloud/dnsregistrar api_key="your-dns-api-key"
+# Store the DNS registrar API key in OpenBao (value read from stdin, end with Ctrl+D)
+bao kv put -mount=kv cloud/dnsregistrar api_key=-
 {%endraw%}
 ```
+
+Reading the value from stdin (`api_key=-`) or from a file (`api_key=@file`) keeps the key out of your shell history and the process list.
 
 ### Retrieving API Keys for Certificate Generation
 
@@ -44,14 +46,14 @@ This approach ensures that sensitive API credentials are never hardcoded in your
 
 ### Storing Certificates in OpenBao
 
-Once the Let's Encrypt certificate is generated using the DNS challenge, store both the certificate and private key in OpenBao encoded in base64:
+Once the Let's Encrypt certificate is generated using the DNS challenge, store both the certificate and private key in OpenBao encoded in base64. The data is sent as JSON on stdin, so the private key never appears on a command line:
 
 ```bash
 {%raw%}
-# Store certificate and private key in OpenBao (base64 encoded)
-bao kv put -mount kv services/$DOMAIN \
-    public_key="$(cat $CRT_FILE | base64 -w0)" \
-    private_key="$(cat $KEY_FILE | base64 -w0)"
+# Store certificate and private key in OpenBao (base64 encoded, same as base64 -w0)
+jq -n --rawfile pub "$CRT_FILE" --rawfile key "$KEY_FILE" \
+    '{public_key: ($pub | @base64), private_key: ($key | @base64)}' \
+  | bao kv put -mount=kv "services/$DOMAIN" -
 {%endraw%}
 ```
 
@@ -60,11 +62,13 @@ Where:
 - `$CRT_FILE` is the path to the certificate file
 - `$KEY_FILE` is the path to the private key file
 
-The base64 encoding ensures the certificate data is safely stored as text in OpenBao's key-value store, preventing any formatting issues that might occur with multiline PEM data.
+Despite its name, the `public_key` field holds the certificate itself (PEM, base64-encoded); the field names are kept consistent with the renewal script linked below.
 
-## Renewing certificates stored in Openbao
+The base64 encoding stores the certificate data as a single line of text, which avoids formatting issues with multiline PEM data when passing values around. It is optional: you can also store the raw PEM with `public_key=@cert.pem`, in which case drop the `b64decode` filter in the Ansible tasks below.
 
-Use a script to check existing certificate and renew them if needed. [Here](https://github.com/AlphaJerboa/secure-infra-toolkit/blob/main/scripts/lego-certificates-to-openbao.sh) is a complete example: it uses the [lego](https://github.com/go-acme/lego) ACME client with any of its DNS providers, and keeps the ACME account, the DNS provider credentials and the certificates in OpenBao
+## Renewing certificates stored in OpenBao
+
+Use a script to check existing certificates and renew them. [Here](https://github.com/AlphaJerboa/secure-infra-toolkit/blob/main/scripts/lego-certificates-to-openbao.sh) is a complete example: it uses the [lego](https://github.com/go-acme/lego) ACME client with any of its DNS providers, and keeps the ACME account, the DNS provider credentials and the certificates in OpenBao.
 
 ## Configuring Ansible for Certificate Deployment
 
@@ -99,7 +103,7 @@ The following Ansible tasks authenticate with OpenBao and retrieve the stored ce
 
 ```yaml
 {%raw%}
-- name: Sent Curl request to vault
+- name: Authenticate to OpenBao
   ansible.builtin.uri:
     url: '{{ openbao_url }}/v1/auth/userpass/login/{{ openbao_username }}'
     method: 'POST'
@@ -107,15 +111,13 @@ The following Ansible tasks authenticate with OpenBao and retrieve the stored ce
     body_format: json
     return_content: yes
     timeout: 60
-  retries: 3
   register: login_output
+  until: login_output is succeeded
+  retries: 3
+  delay: 5
   delegate_to: 127.0.0.1
-
-- name: Display curl output
-  ansible.builtin.debug:
-    msg:
-      - 'Request sent to {{ openbao_url }}/v1/auth/userpass/login/{{ openbao_username }}'
-      - 'Token received: {{ login_output.json.auth.client_token }}'
+  run_once: true
+  no_log: true
 
 - name: Load secrets
   ansible.builtin.uri:
@@ -127,26 +129,32 @@ The following Ansible tasks authenticate with OpenBao and retrieve the stored ce
     body_format: json
     return_content: yes
     timeout: 60
-  retries: 3
   register: apicall_output
+  until: apicall_output is succeeded
+  retries: 3
+  delay: 5
   delegate_to: 127.0.0.1
   loop: "{{ vault_secrets }}"
-  ignore_errors: true
+  no_log: true
 
 - name: Set fact for any secret
   ansible.builtin.set_fact:
-    "{{ item.item.fact_name }}": "{{ item | json_query('json.data.data.' + item.item.value_name ) }}"
+    "{{ item.item.fact_name }}": "{{ item.json.data.data[item.item.value_name] }}"
   loop: '{{ apicall_output.results }}'
   loop_control:
     label: "{{ item.item.fact_name }}"
+  no_log: true
 {%endraw%}
 ```
 
 This task sequence:
-1. **Authentication**: Authenticates with OpenBao using userpass authentication method
-2. **Debug output**: Displays the authentication request details and received token
-3. **Secret retrieval**: Loops through the `vault_secrets` list to retrieve each certificate component
-4. **Fact setting**: Creates Ansible facts (`svc_cert_pub` and `svc_cert_key`) containing the base64-encoded certificate data
+1. **Authentication**: Authenticates with OpenBao using the userpass authentication method, once per play (`run_once`), retrying on failure
+2. **Secret retrieval**: Loops through the `vault_secrets` list to retrieve each certificate component
+3. **Fact setting**: Creates Ansible facts (`svc_cert_pub` and `svc_cert_key`) containing the base64-encoded certificate data
+
+`no_log: true` keeps the token and the secrets out of the Ansible output and logs. Never print the token with a debug task.
+
+As an alternative to raw API calls, the `community.hashi_vault` collection provides a lookup plugin that can read KV secrets; check its documentation for OpenBao compatibility with your version.
 
 ### Certificate Deployment Tasks
 
@@ -157,22 +165,27 @@ Once the certificate data is retrieved and stored in Ansible facts, deploy them 
 - name: Create public certificate
   ansible.builtin.copy:
     content: '{{ svc_cert_pub | b64decode }}'
-    dest: '{{ web_cert_folder }}/{{ service_fqdn }}.crt'
-    mode: 0640
-  when: svc_cert_pub
+    dest: "{{ web_cert_folder }}/{{ service_fqdn.split(',')[0] }}.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  when: svc_cert_pub | default('') | length > 0
 
-- name: Create private certificate
+- name: Create private key
   ansible.builtin.copy:
     content: '{{ svc_cert_key | b64decode }}'
-    dest: '{{ web_cert_folder }}/{{ service_fqdn }}.key'
-    mode: 0640
-  when: svc_cert_key
+    dest: "{{ web_cert_folder }}/{{ service_fqdn.split(',')[0] }}.key"
+    owner: root
+    group: "{{ web_group }}"
+    mode: "0640"
+  when: svc_cert_key | default('') | length > 0
+  no_log: true
 {%endraw%}
 ```
 
 These deployment tasks:
 - **Decode base64 data**: Use the `b64decode` filter to convert the stored base64 certificate data back to PEM format
-- **Create certificate files**: Write the decoded certificates to the specified directory using the service FQDN as the filename
-- **Set secure permissions**: Apply `0640` permissions to ensure certificates are readable by the web server but not world-readable
-- **Conditional execution**: Only create files when the corresponding certificate data exists in the facts
+- **Create certificate files**: Write the decoded certificate and key to the specified directory using the primary service FQDN as the filename
+- **Set secure permissions**: The certificate is public (`0644`); the private key is owned by root with the web server group (`web_group`) and mode `0640`, so the web server can read it but other users cannot
+- **Conditional execution**: Only create files when the corresponding certificate data exists in the facts (the explicit `length > 0` test is required by ansible-core 2.19+, which no longer accepts non-boolean strings as conditionals)
 

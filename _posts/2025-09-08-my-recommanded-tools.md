@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "My recommended tools for sysadmin"
+title: "My recommended tools for sysadmins"
 date: 2025-09-08 17:00:00 +0000
 categories: [security, monitoring, virtualization, networking, automation, observability, iam, authentication, sso]
 tags: [prometheus, grafana, tailscale, headscale, proxmox, docker, fleetdm, wazuh, lynis, openbao]
@@ -19,7 +19,7 @@ As a systems administrator, I've spent years evaluating, deploying, and maintain
 
 - **Feature‑rich yet open source** – Offers KVM‑based virtualization, LXC containers, and built‑in Ceph support.
 - **Comparable to VMware** – Performance, live migration, and HA are on par with commercial offerings.
-- **Integrated backup with PBS** – Proxmox Backup Server (PBS) provides fast, deduplicated VM snapshots.
+- **Integrated backup with PBS** – Proxmox Backup Server (PBS) provides fast, incremental, deduplicated VM and container backups.
 
 **Gotchas**
 
@@ -29,7 +29,7 @@ As a systems administrator, I've spent years evaluating, deploying, and maintain
 
 **Docker isn't just for development anymore.**
 
-In production, it solves multiple challenges simultaneously: simplified OS updates, dependency management, application security through sandboxing, easy snapshots, and granular resource control. The operational benefits far outweigh the initial learning curve.
+In production, it solves multiple challenges simultaneously: simplified OS updates, dependency management, process isolation (not a security boundary on its own; prefer rootless mode), easy snapshots, and granular resource control. The operational benefits far outweigh the initial learning curve.
 
 ## [Headscale](https://github.com/juanfont/headscale) / [Tailscale](https://tailscale.com/) – WireGuard‑Powered Mesh Networking
 
@@ -38,7 +38,7 @@ Both projects turn WireGuard into a zero‑trust overlay network:
 - **Headscale** – Self‑hosted coordination server, perfect for privacy‑focused environments.
 - **Tailscale** – Hosted service with quick onboarding, ideal for mixed‑provider fleets.
 
-Together they enable "micro‑firewalling" at the IP layer, provides seamless multi-provider infrastructure connectivity., simplifying remote access and service segmentation.
+Together they enable ACL-based "micro‑firewalling" at the IP layer and provide seamless connectivity across providers, simplifying remote access and service segmentation.
 
 ## [Prometheus](https://github.com/prometheus/prometheus) + [Grafana](https://github.com/grafana/grafana) – Observability Stack
 
@@ -47,7 +47,7 @@ Together they enable "micro‑firewalling" at the IP layer, provides seamless mu
 
 ## [FleetDM](https://github.com/fleetdm/fleet) – Scalable Osquery Management
 
-Fleet provides a interface for running **osquery** across thousands of endpoints. You get real‑time visibility into system state, configuration drift, and security posture—all without installing heavy agents.
+Fleet provides an interface for running **osquery** across thousands of endpoints. You get real‑time visibility into system state, configuration drift, and security posture—all using only a lightweight agent (osquery/fleetd).
 
 ## [Wazuh](https://wazuh.com/) – Unified SIEM & FIM
 
@@ -56,7 +56,7 @@ Wazuh builds on the OSSEC engine, delivering security features including:
 - **File Integrity Monitoring (FIM)** – Detects unauthorized changes in critical files.
 - **Log collection & correlation** – Centralized SIEM capabilities with built‑in alerts.
 
-## [Lynis](https://cisofy.com/lynis) - Simple auditing tool
+## [Lynis](https://cisofy.com/lynis) – Simple Auditing Tool
 
 Lynis is an auditing tool that performs in-depth security scans on Unix-based systems.
 
@@ -66,7 +66,7 @@ Whether you need SAML, OIDC, 2FA, or traditional username/password authenticatio
 
 ## [OpenBao](https://openbao.org/) – IaC‑Friendly Secrets Management
 
-OpenBao (a community fork of HashiCorp Vault) acts as a **Swiss‑army knife** for authentication, dynamic secrets, and encryption‑as‑a‑service. Its API‑first design fits neatly into CI/CD pipelines, IaC scripts.
+OpenBao (a community fork of HashiCorp Vault) acts as a **Swiss‑army knife** for authentication, dynamic secrets, and encryption‑as‑a‑service. Its API‑first design fits neatly into CI/CD pipelines and IaC scripts.
 
 ## [Ansible](https://www.ansible.com/) – Simple Yet Powerful Automation
 

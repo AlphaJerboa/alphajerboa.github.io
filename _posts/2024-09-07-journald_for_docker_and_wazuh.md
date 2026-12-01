@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "Monitor Docker Container Logs with Wazuh's New Journald Integration"
+title: "Monitor Docker Container Logs with Wazuh's Journald Support"
 date: 2024-09-07 12:35:00 +0000
 categories: [container, security]
 tags: [docker, wazuh]
@@ -10,11 +10,11 @@ license_url: "https://creativecommons.org/licenses/by/4.0/"
 excerpt: "Centralizing Container Logs: Wazuh Journald + Docker Log Driver Setup"
 ---
 
-Container log monitoring just got easier with Wazuh's new journald integration.
-The latest release enables seamless collection of log messages through journald, and when paired with Docker's journald log driver, you can now centralize all your container logs directly into Wazuh.
+Container log monitoring just got easier with Wazuh 4.8+ journald support.
+Since Wazuh 4.8, the agent can collect log messages directly from journald, and when paired with Docker's journald log driver, you can now centralize all your container logs directly into Wazuh.
 This powerful combination opens up new possibilities for creating tailored decoders and custom alert rules specific to your containerized environments.
 
-Let's setup your docker environment.
+Let's set up your Docker environment.
 
 ## Method 1: Global Configuration with Docker Daemon
 
@@ -76,7 +76,6 @@ For docker-compose deployments, add the logging configuration to your service de
 
 ```yaml
 {%raw%}
-version: '3.8'
 services:
   web:
     image: nginx:latest
@@ -96,7 +95,6 @@ services:
 
 ```yaml
 {%raw%}
-version: '3.8'
 services:
   app:
     image: my-app:latest
@@ -125,8 +123,11 @@ Once your containers are configured to use journald, you can leverage the powerf
 # View logs for a specific container
 journalctl CONTAINER_NAME=my-app
 
-# View logs for all Docker containers
+# View logs for all Docker containers (this also includes the Docker daemon's own logs)
 journalctl -u docker.service
+
+# List the container names present in the journal
+journalctl -F CONTAINER_NAME
 
 # Follow logs in real-time
 journalctl -f CONTAINER_NAME=my-app
@@ -138,16 +139,36 @@ journalctl -f CONTAINER_NAME=my-app
 # View logs from the last hour
 journalctl CONTAINER_NAME=my-app --since "1 hour ago"
 
-# Filter by log level
+# Filter by stream: the journald driver logs stderr with PRIORITY=3 and stdout with PRIORITY=6
 journalctl CONTAINER_NAME=my-app PRIORITY=3
 
-# Combine multiple filters
-journalctl CONTAINER_NAME=my-app \
-  CONTAINER_TAG=production \
+# Combine multiple filters (here the "api" service tagged in the Compose example above)
+journalctl CONTAINER_TAG=api-service \
+  PRIORITY=3 \
   --since "2023-01-01" \
   --until "2023-01-31"
 ```
 
+
+## Collecting the Logs with the Wazuh Agent
+
+With journald support (Wazuh 4.8+), add a `localfile` block to the agent configuration (`/var/ossec/etc/ossec.conf`). The filter below only keeps journal entries that carry a `CONTAINER_NAME` field, i.e. entries written by Docker's journald driver:
+
+```xml
+<localfile>
+  <location>journald</location>
+  <log_format>journald</log_format>
+  <filter field="CONTAINER_NAME">.+</filter>
+</localfile>
+```
+
+Then restart the agent:
+
+```bash
+sudo systemctl restart wazuh-agent
+```
+
+The filter syntax and options may differ between releases, so check the Wazuh documentation for your version.
 
 ## Best Practices and Considerations
 
@@ -160,14 +181,19 @@ While journald is efficient, consider these factors for high-volume logging scen
 - **Disk space**: Monitor disk usage, especially in `/var/log/journal/`
 
 
-### Log Retention Issues
+### Log Retention
 
 Configure journald retention in `/etc/systemd/journald.conf`:
 
 ```ini
 [Journal]
+SystemMaxUse=2G
 MaxRetentionSec=1month
 MaxFileSec=1week
 MaxFileSize=100M
+RateLimitIntervalSec=30s
+RateLimitBurst=10000
 ```
+
+`SystemMaxUse=` caps the total disk space used by the persistent journal. Keep journald rate limiting in mind too: a chatty container can hit `RateLimitBurst=` within `RateLimitIntervalSec=`, and journald then drops messages (including other services' messages from the same source). Adjust these values to your log volume and restart `systemd-journald` to apply them.
 

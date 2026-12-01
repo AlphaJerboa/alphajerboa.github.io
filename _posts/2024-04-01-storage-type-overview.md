@@ -3,14 +3,16 @@ layout: post
 title: "Storage type overview"
 date: 2024-04-01 06:55:00 +0000
 categories: [storage]
-tags: []
+tags: [storage, databases]
 author: alphajerboa
 license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
-excerpt: "Lost in all the storage options, check this out"
+excerpt: "Lost in all the storage options? Here is a quick overview."
 ---
 
 Lost in all the storage options? Here's a quick overview of the different storage types, their common use cases, and the most popular tools for each.
+
+The first sections cover storage infrastructure (block, file, object); the following ones cover data stores (databases) built on top of it, and the last section covers how storage is delivered over the network.
 
 ## Block Storage
 
@@ -22,7 +24,7 @@ Lost in all the storage options? Here's a quick overview of the different storag
 - Google Persistent Disk
 - NetApp ONTAP
 - Dell EMC PowerStore
-- HPE 3PAR
+- HPE Alletra (formerly 3PAR/Nimble)
 
 ## File Storage
 
@@ -31,9 +33,9 @@ Lost in all the storage options? Here's a quick overview of the different storag
 **Common Tools**:
 - Amazon EFS (Elastic File System)
 - Azure Files
-- Google Filestore
+- Google Cloud Filestore
 - NetApp Cloud Volumes
-- IBM Spectrum Scale
+- IBM Storage Scale
 - Lustre (for HPC)
 
 ## Object Storage
@@ -54,7 +56,7 @@ Lost in all the storage options? Here's a quick overview of the different storag
 **Usage**: Simple database model storing data as key-value pairs. Used for session management, caching, user preferences, shopping carts, and real-time recommendations.
 
 **Common Tools**:
-- Redis
+- Redis / Valkey
 - Amazon DynamoDB
 - Azure Cosmos DB
 - Riak
@@ -85,7 +87,7 @@ Lost in all the storage options? Here's a quick overview of the different storag
 - Azure Cosmos DB
 - CouchDB
 - Couchbase
-- Firebase Firestore
+- Cloud Firestore
 
 ## Column-Family/Wide-Column Storage
 
@@ -94,7 +96,6 @@ Lost in all the storage options? Here's a quick overview of the different storag
 **Common Tools**:
 - Apache Cassandra
 - Apache HBase
-- Amazon DynamoDB
 - Azure Cosmos DB
 - Google Bigtable
 - ScyllaDB
@@ -109,7 +110,7 @@ Lost in all the storage options? Here's a quick overview of the different storag
 - Azure Cosmos DB (Gremlin API)
 - ArangoDB
 - TigerGraph
-- Apache TinkerPop
+- JanusGraph
 
 ## Time-Series Storage
 
@@ -121,7 +122,8 @@ Lost in all the storage options? Here's a quick overview of the different storag
 - TimescaleDB
 - OpenTSDB
 - Prometheus
-- Grafana (with various backends)
+- Grafana Mimir
+- VictoriaMetrics
 
 ## In-Memory Storage
 
@@ -133,7 +135,7 @@ Lost in all the storage options? Here's a quick overview of the different storag
 - Apache Ignite
 - Hazelcast
 - SAP HANA
-- VoltDB
+- Volt Active Data
 
 ## Network Storage
 
@@ -146,16 +148,15 @@ Lost in all the storage options? Here's a quick overview of the different storag
 - Synology DiskStation
 - QNAP NAS
 - NetApp FAS/AFF Series
-- Dell EMC Isilon
-- Drobo
-- FreeNAS/TrueNAS
+- Dell PowerScale
+- TrueNAS
 
 ### Storage Area Network (SAN)
 **Usage**: Block-level storage accessed over high-speed networks, typically using protocols like Fibre Channel, iSCSI, or FCoE. Used for enterprise databases, virtualization, and high-performance applications requiring low latency.
 
 **Common Tools**:
 - Dell EMC PowerMax/Unity
-- HPE 3PAR/Nimble
+- HPE Alletra (formerly 3PAR/Nimble)
 - NetApp FAS/AFF (iSCSI/FC)
 - Pure Storage FlashArray
 - IBM FlashSystem

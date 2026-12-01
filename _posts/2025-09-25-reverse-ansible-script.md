@@ -12,7 +12,7 @@ excerpt: "GitOps-style workstation management with a single command!"
 
 Most Ansible setups follow the traditional push model - a control node connects to target servers and applies configurations. But what if we flip this around?
 
-Here's an interesting pattern where the target server pulls and applies its own Ansible playbook from a remote Git repository:
+Here's an interesting pattern where the target machine pulls and applies its own Ansible playbook from a remote Git repository:
 
 ```bash
 {%raw%}
@@ -76,7 +76,11 @@ ansible-playbook --connection=local --inventory localhost, \
 {%endraw%}
 ```
 
-Note: The `--connection=local` flag makes Ansible run against localhost
+Note: `--connection=local` makes Ansible run against localhost without SSH.
+
+The `common` tag always runs; the optional argument adds one more tag (default: `setup`).
+
+The script installs `ansible-core` only, without the community collections: install any collections your playbook needs via a `requirements.yml` file (`ansible-galaxy collection install -r requirements.yml`).
 
 ## Why This Pattern Works
 
@@ -84,7 +88,7 @@ This approach turns the traditional Ansible model on its head:
 
 - **No control node needed** - each target manages itself
 - **Git as the source of truth** - configurations are versioned and centrally stored
-- **Self-bootstrapping** - the script installs its own dependencies (git, ansible)
+- **Self-bootstrapping** - the script installs its own dependencies (git, ansible-core)
 - **Flexible targeting** - uses tags to run specific parts of the playbook
 - **Security-conscious** - supports private repositories with credentials
 
@@ -143,9 +147,9 @@ As with any `curl | bash`, read the script first, or pin it to a specific commit
 
 ### 4. What Happens
 
-1. Script downloads and installs git + ansible
+1. Script installs git + ansible-core
 2. Clones your private Ansible repository with a token that is never stored
-3. Runs `ansible-playbook --connection=local` against localhost
+3. Runs `ansible-playbook --connection=local` against localhost with the `common` tag plus the requested one (default: `setup`)
 4. Cleans up temporary files
 
 This gives you GitOps-style workstation management with a single command!

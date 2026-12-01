@@ -12,7 +12,9 @@ excerpt: "Creating a custom Debian 12 OUTSCALE Machine Image (OMI) with a securi
 
 ## Introduction
 
-This article demonstrates how to create a custom Debian 12 OUTSCALE Machine Image (OMI) with a security-focused partition scheme using HashiCorp Packer.
+This article shows how to create a custom Debian 12 OUTSCALE Machine Image (OMI) with a security-focused partition scheme using HashiCorp Packer.
+
+> **Note:** Debian 13 (trixie) has been the stable release since August 2025. The same approach applies to it; just keep in mind that trixie mounts `/tmp` as a `tmpfs` by default, so adjust the `/tmp` handling accordingly.
 
 ## Custom Partitioning for Hardening
 
@@ -23,11 +25,11 @@ Standard cloud images typically use a single root partition for simplicity. Howe
 - **Device file exposure**: The `nodev` option prevents creation of device files that could be exploited
 - **Setuid risks**: The `nosuid` flag prevents privilege escalation through setuid/setgid executables
 
-This articles helps creating a dedicated `/var` partition and applies security mount options across multiple mount points.
+This article shows how to create a dedicated `/var` partition and applies security mount options across multiple mount points.
 
 ## Architecture Overview
 
-Our hardened Debian 12 OMI includes:
+The hardened Debian 12 OMI includes:
 
 - **Root partition** (`/dev/sda1`): 20GB for OS and core system files
 - **Dedicated /var partition** (`/dev/xvdb`): 20GB separate volume for variable data
@@ -52,22 +54,24 @@ variable "osc_access_key" {
   type        = string
   description = "Outscale access key"
   default     = env("OUTSCALE_ACCESSKEYID")
+  sensitive   = true
 }
 
 variable "osc_secret_key" {
   type        = string
   description = "Outscale secret key"
   default     = env("OUTSCALE_SECRETKEYID")
+  sensitive   = true
 }
 
 variable "region" {
   type        = string
   description = "Outscale region"
-  default     = "cloudgouv-eu-west-1"
+  default     = "eu-west-2"
 }
 ```
 
-The configuration uses environment variables for credentials, following security best practices by avoiding hardcoded secrets. Set these before running Packer:
+The configuration uses environment variables for credentials, following security best practices by avoiding hardcoded secrets, and marks them `sensitive` so Packer redacts them from its output. Set these before running Packer:
 
 ```bash
 export OUTSCALE_ACCESSKEYID="your_access_key"
@@ -76,11 +80,14 @@ export OUTSCALE_SECRETKEYID="your_secret_key"
 
 ### Source Builder Configuration
 
+{% raw %}
 ```hcl
 source "outscale-bsu" "debian12-custom" {
-  region               = var.region
+  access_key          = var.osc_access_key
+  secret_key          = var.osc_secret_key
+  region              = var.region
   vm_type             = "tinav6.c1r1p3"
-  source_omi          = "ami-938d49ae"  # Debian 12 base
+  source_omi          = "ami-xxxxxxxx"  # placeholder: ID of the official Debian 12 OMI in your region
   omi_name            = "Debian 12 - {{timestamp}}"
   omi_description     = "Debian 12 with separate /var partition on 20GB BSU volume"
   
@@ -88,15 +95,18 @@ source "outscale-bsu" "debian12-custom" {
   ssh_username        = "outscale"
   ssh_interface       = "public_ip"
   ssh_keypair_name    = "admin public key"
-  ssh_agent_auth      = "true"
+  ssh_agent_auth      = true
 ```
+{% endraw %}
 
 **Key points:**
 
 - `vm_type`: Uses a small instance type suitable for image building
-- `source_omi`: Official Debian 12 base image from OUTSCALE
+- `source_omi`: Official Debian 12 base image from OUTSCALE (OMI IDs differ per region, so look up the current one in your region)
 - `ssh_agent_auth`: Leverages SSH agent for key management
 - Dynamic naming with timestamp prevents OMI name conflicts
+
+For brevity, the excerpts in this article omit the `packer { required_plugins { ... } }` block and the `build { sources = [...] }` block that wraps the provisioners; the provisioner snippets below live inside that `build` block.
 
 ### Block Device Mappings
 
@@ -144,35 +154,39 @@ provisioner "shell" {
   inline = [
     "echo 'Installing python3 env'",
     "sudo DEBIAN_FRONTEND='noninteractive' apt-get update",
-    "sudo DEBIAN_FRONTEND='noninteractive' apt-get install -y python3",
-    "sudo /usr/sbin/mkfs.ext4 -F /dev/xvdb || true",
+    "sudo DEBIAN_FRONTEND='noninteractive' apt-get install -y python3 rsync",
+    "sudo /usr/sbin/mkfs.ext4 -F /dev/xvdb",
     "sudo mkdir -p /mnt/var",
     "sudo mount /dev/xvdb /mnt/var",
-    "sudo cp -a /var/* /mnt/var/",
+    "sudo rsync -aAXH /var/ /mnt/var/",
     "sudo umount /mnt/var",
 ```
 
 **Process explanation:**
 
-1. **Python3 installation**: Required for potential Ansible provisioning or automation
-2. **Filesystem creation**: Formats `/dev/xvdb` with ext4 filesystem
-3. **Data preservation**: Copies existing `/var` contents to new partition using `cp -a` to preserve attributes
+1. **Package installation**: Python3 is required for potential Ansible provisioning or automation; `rsync` is used for the data copy
+2. **Filesystem creation**: Formats `/dev/xvdb` with ext4 filesystem. There is deliberately no `|| true`: if formatting fails, the build should fail too
+3. **Data preservation**: Copies existing `/var` contents to the new partition with `rsync -aAXH`, which preserves permissions, ACLs, extended attributes, hard links and hidden files (a `cp -a /var/*` would skip dotfiles at the top level)
 4. **Safe unmount**: Unmounts temporary mount point before permanent configuration
+
+Note that the original `/var` data stays on the root volume, hidden under the new mount point. It is harmless but wastes some space; you can clean it up later by bind-mounting `/` elsewhere if needed.
 
 ### Step 3: Configure Permanent Mounts with Security Options
 
 ```hcl
-    "echo '/dev/xvdb /var ext4 defaults,nofail,nosuid,nodev 0 2' | sudo tee -a /etc/fstab",
+    "echo \"UUID=$(sudo blkid -s UUID -o value /dev/xvdb) /var ext4 defaults,nofail,nosuid,nodev 0 2\" | sudo tee -a /etc/fstab",
     "sudo mount -a",
 ```
 
-The `/var` partition is added to `/etc/fstab` with:
+The `/var` partition is added to `/etc/fstab` by filesystem UUID (read with `blkid`) rather than by device name, since device names such as `/dev/xvdb` are not guaranteed to be stable across instances. The options are:
 
 - `defaults`: Standard mount options (rw, suid, dev, exec, auto, nouser, async)
 - `nofail`: System boots even if this volume is unavailable
 - `nosuid`: Prevents setuid/setgid bit execution
 - `nodev`: Prevents device file interpretation
 - `0 2`: No dump, fsck after root partition
+
+A word of caution about `nofail` on `/var`: if the volume is missing, the system still boots, but with the (stale) `/var` from the root volume. That keeps the instance reachable, but it can hide the problem. Remove `nofail` if you prefer a failed boot over silently running on the wrong `/var`.
 
 ### Step 4: Bind Mounts with Hardening Flags
 
@@ -234,19 +248,16 @@ After launching an instance from your new OMI, verify the hardening:
 ### Check Mount Points
 
 ```bash
-mount | grep -E '(var|tmp|home|srv)'
+findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS /var /var/log /var/tmp /tmp /home /srv
 ```
 
-Expected output:
+What to look for:
 
-```
-/dev/xvdb on /var type ext4 (rw,nosuid,nodev,relatime)
-/var/log on /var/log type none (rw,noexec,nosuid,nodev,relatime)
-/var/tmp on /var/tmp type none (rw,noexec,nosuid,nodev,relatime)
-/srv on /srv type none (rw,noexec,nosuid,nodev,relatime)
-/home on /home type none (rw,nosuid,nodev,relatime)
-/tmp on /tmp type none (rw,noexec,nosuid,nodev,relatime)
-```
+- `/var` is backed by the secondary volume, with filesystem type `ext4` and `nosuid,nodev` among its options
+- `/var/log`, `/var/tmp`, `/srv` and `/tmp` show `noexec,nosuid,nodev`
+- `/home` shows `nosuid,nodev`
+
+Bind mounts do not appear with a filesystem type of their own: `findmnt` reports the filesystem of the underlying device, and the `SOURCE` column shows the device with the bound path in brackets.
 
 ### Verify Security Flags
 
@@ -267,7 +278,7 @@ This configuration provides multiple layers of defense:
 2. **Execution Prevention**: `noexec` on `/tmp`, `/var/tmp`, and `/var/log` blocks common malware deployment vectors
 3. **Privilege Escalation Mitigation**: `nosuid` prevents setuid binary exploitation
 4. **Device File Protection**: `nodev` prevents device node attacks
-5. **Compliance Alignment**: Meets CIS Benchmark recommendations for filesystem hardening
+5. **Compliance Alignment**: Partially aligns with CIS filesystem controls (mount options); separate partitions for `/tmp`, `/var/log`, `/var/log/audit` and `/home` are still required for full compliance
 
 
 ## Additional Resources
@@ -279,11 +290,8 @@ This configuration provides multiple layers of defense:
 
 ### Security Standards
 - [CIS Debian Linux 12 Benchmark](https://www.cisecurity.org/benchmark/debian_linux) - Industry security baseline
-- [NIST Guide to General Server Security](https://csrc.nist.gov/publications) - Federal security guidelines
+- [NIST SP 800-123, Guide to General Server Security](https://csrc.nist.gov/pubs/sp/800/123/final) - Federal security guidelines
 
 ### Technical References
 - [Linux Filesystem Hierarchy Standard](https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html) - Official FHS documentation
 - [HashiCorp Packer Documentation](https://developer.hashicorp.com/packer/docs) - Core Packer documentation
-
----
-

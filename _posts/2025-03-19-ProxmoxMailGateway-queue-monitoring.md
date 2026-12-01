@@ -7,11 +7,13 @@ tags: [proxmox mail gateway, prometheus, grafana]
 author: alphajerboa
 license: "CC BY 4.0"
 license_url: "https://creativecommons.org/licenses/by/4.0/"
-excerpt: "Tutorial to monitoring Proxmox Mail gateway queue with Prometheus"
+excerpt: "Monitoring the Proxmox Mail Gateway queue with Prometheus"
 ---
 
 
 ## Overview
+
+Proxmox Mail Gateway (PMG) relies on Postfix to relay mail, so a growing Postfix queue is often the first sign of a delivery problem; exposing queue sizes to Prometheus lets you alert on it before users notice.
 
 The monitoring solution consists of three components:
 - A shell script that extracts Postfix queue metrics
@@ -22,7 +24,7 @@ The monitoring solution consists of three components:
 
 ### Queue Monitoring Script
 
-The following script generates Prometheus-compatible metrics for all Postfix queue instances:
+Save the following script as `/usr/local/bin/postfix-queue-metrics.sh` and make it executable (`chmod 755`). It generates Prometheus-compatible metrics for all Postfix queue instances:
 
 ```bash
 {%raw%}
@@ -53,27 +55,28 @@ exit 0
 {%endraw%}
 ```
 
+The script assumes the queues live under `/var/spool/<instance>`. If your instances use another queue directory, you can query it with `postmulti -i "$instance" -x postconf -h queue_directory`.
 
 ### Queue Types Monitored
 
 - **active**: Messages currently being delivered
-- **bounce**: Bounce notifications awaiting delivery
+- **bounce**: Per-recipient delivery status records, used to build bounce (non-delivery) notifications
 - **corrupt**: Messages with formatting issues
 - **deferred**: Messages scheduled for retry
-- **flush**: Messages awaiting flush operation
+- **flush**: Fast-flush logs, one per destination, listing deferred messages to deliver on request (e.g. ETRN)
 - **hold**: Administrative hold queue
 - **incoming**: Newly received messages
 - **maildrop**: Messages from local submission
 
 ### Add a cron job
 
-The cron configuration ensures continuous monitoring:
+Create the file `/etc/cron.d/postfix-queue-metrics` to run the script continuously:
 
-```bash
-*/5 * * * * root /root/tx-monitor-queues.sh > /var/lib/prometheus/node-exporter/postfix.prom
+```text
+*/5 * * * * root /usr/local/bin/postfix-queue-metrics.sh > /var/lib/prometheus/node-exporter/postfix.prom.tmp && mv /var/lib/prometheus/node-exporter/postfix.prom.tmp /var/lib/prometheus/node-exporter/postfix.prom
 ```
 
-This executes the script every five minutes, writing metrics to the Node Exporter textfile directory.
+This executes the script every five minutes, writing metrics to the Node Exporter textfile directory (the one passed to `--collector.textfile.directory`; `/var/lib/prometheus/node-exporter` is the Debian default). Writing to a temporary file and renaming it makes the update atomic, so Node Exporter never reads a half-written file.
 
 
 ## Prometheus Configuration
@@ -84,7 +87,7 @@ Add the PMG target to your Prometheus configuration:
 scrape_configs:
   - job_name: 'pmg-mail-gateway'
     static_configs:
-      - targets: ['pmg-server:9100']
+      - targets: ['pmg.example.com:9100']
     scrape_interval: 30s
 ```
 
@@ -108,7 +111,7 @@ groups:
       
       - alert: PostfixDeferredQueueCritical
         expr: postfix_queue_length{queue="deferred"} > 500
-        for: 2m
+        for: 10m
         labels:
           severity: critical
         annotations:
@@ -126,8 +129,8 @@ Create comprehensive dashboards using these PromQL queries:
 # Total queue length across all instances
 sum(postfix_queue_length) by (queue)
 
-# Queue growth rate
-rate(postfix_queue_length[5m])
+# Queue growth rate (deriv() for a gauge; rate() is only for counters)
+deriv(postfix_queue_length[15m])
 
 # Instance-specific queue distribution
 postfix_queue_length{postfix_instance="postfix"}

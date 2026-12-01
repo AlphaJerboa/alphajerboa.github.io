@@ -22,18 +22,23 @@ Systemd timers provide first-class integration with systemd's journal and servic
 ### Key Advantages
 
 **Execution State Tracking**
-Each timer triggers a systemd service unit whose state (active, failed, inactive) is queryable via systemd APIs. The node_exporter's systemd collector automatically exposes these states as Prometheus metrics without configuration.
+
+Each timer triggers a systemd service unit whose state (active, failed, inactive) is queryable via systemd APIs. Once the collector is enabled (`--collector.systemd`, off by default), node_exporter's systemd collector exposes these states as Prometheus metrics without any per-job configuration.
 
 **Automatic Failure Detection**
-Failed service executions are tracked by systemd. The `node_systemd_unit_state` metric immediately reflects failures, enabling alerting on job success rates or consecutive failures through simple PromQL queries.
+
+Failed service executions are tracked by systemd. The `node_systemd_unit_state` metric immediately reflects failures, enabling alerting on failed runs through simple PromQL queries.
 
 **Precise Timing Metrics**
-Systemd records exact execution timestamps and durations in the journal. These are exposed via `node_systemd_timer_last_trigger_seconds` and related metrics, allowing monitoring of job latency, schedule drift, and SLA compliance.
+
+Systemd records exact execution timestamps and durations in the journal. The last trigger time is exposed via `node_systemd_timer_last_trigger_seconds`, which lets you detect timers that stopped firing.
 
 **Resource Usage Visibility**
-Systemd's cgroup integration tracks CPU, memory, and I/O per service execution. These metrics flow naturally into Prometheus via node_exporter, providing resource accountability without custom instrumentation.
+
+Systemd's cgroup integration tracks CPU, memory, and I/O per service execution, visible locally with `systemctl status` and `systemd-cgtop`. node_exporter does not export these per-unit figures; export them with cAdvisor or a systemd exporter if you need them in Prometheus.
 
 **Structured Logging**
+
 Journal integration provides structured metadata (unit name, exit code, timestamps) that's queryable and correlatable with metrics. This eliminates log parsing fragility inherent to cron monitoring.
 
 ## Implementation Pattern
@@ -67,11 +72,8 @@ ExecStart=/usr/local/bin/backup.sh
 # Reload systemd to recognize new units
 systemctl daemon-reload
 
-# Enable the timer to start on boot
-systemctl enable backup.timer
-
-# Start the timer immediately
-systemctl start backup.timer
+# Enable the timer at boot and start it immediately
+systemctl enable --now backup.timer
 
 # Verify timer is active and check next execution
 systemctl list-timers
@@ -81,9 +83,16 @@ The `list-timers` output shows all active timers with their next and last trigge
 
 ### Monitoring Queries
 
-Enable node_exporter's systemd collector and query:
+Enable node_exporter's systemd collector (`--collector.systemd`) and query. The metric exposes one series per state with a value of 0 or 1, so filter on `== 1`:
+
 ```promql
-node_systemd_unit_state{name="backup.service",state="failed"}
+node_systemd_unit_state{name="backup.service",state="failed"} == 1
+```
+
+Optionally, alert when a daily timer has not fired for more than 25 hours:
+
+```promql
+time() - node_systemd_timer_last_trigger_seconds{name="backup.timer"} > 90000
 ```
 
 ## Operational Benefits
